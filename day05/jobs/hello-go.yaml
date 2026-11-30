@@ -1,0 +1,18 @@
+# One-shot Job: runs the hello-go:1.0 image once with NAME set.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: hello-go
+spec:
+  backoffLimit: 1                  # retry a failing pod at most 1 time
+  ttlSecondsAfterFinished: 300     # delete the finished Job (and its pods) after 5 minutes
+  template:
+    spec:
+      restartPolicy: Never         # Jobs require Never or OnFailure
+      containers:
+        - name: hello
+          image: hello-go:1.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: NAME
+              value: "Zohrab"

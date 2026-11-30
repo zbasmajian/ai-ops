@@ -1,0 +1,22 @@
+# Failing variant of hello-go: overrides the command with a path that does not
+# exist, so the container cannot start and the Job retries up to backoffLimit,
+# then ends Failed (BackoffLimitExceeded). hello-go:1.0 is FROM scratch (no shell),
+# so a path-not-found is used instead of `sh -c "exit 1"`.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: hello-go-fail
+spec:
+  backoffLimit: 1                  # 1 original attempt + 1 retry = 2 pods total
+  ttlSecondsAfterFinished: 300     # delete the finished Job (and its pods) after 5 minutes
+  template:
+    spec:
+      restartPolicy: Never         # each retry is a brand-new pod
+      containers:
+        - name: hello
+          image: hello-go:1.0
+          imagePullPolicy: IfNotPresent
+          command: ["/nope"]       # this path does not exist -> container fails to start
+          env:
+            - name: NAME
+              value: "Zohrab"
