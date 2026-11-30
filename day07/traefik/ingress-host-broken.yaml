@@ -1,0 +1,29 @@
+# Day 7 · Exercise 6 — intentionally broken: hello-py's backend port is 8080,
+# but the hello-py Service only exposes port 80. Re-applying this over hello-hosts
+# makes hello-py.localhost fail; the other two hosts keep working. Fix = set port back to 80.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: hello-hosts
+  namespace: apps
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: hello-py.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: hello-py, port: {number: 8080}}}   # BROKEN: Service has no 8080
+    - host: hello-java.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: hello-java, port: {number: 80}}}
+    - host: hello-go.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: hello-go, port: {number: 80}}}

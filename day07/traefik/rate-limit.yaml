@@ -1,0 +1,27 @@
+# Day 7 · Exercise 3 — rate limit (average 2 req/s, burst 3) on one route.
+# rate.localhost -> hello-go, guarded by the ratelimit-2-3 middleware.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: ratelimit-2-3
+  namespace: apps
+spec:
+  rateLimit:
+    average: 2     # sustained requests per second (period defaults to 1s)
+    burst: 3       # bucket size: up to 3 may arrive at once before limiting kicks in
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: hello-ratelimited
+  namespace: apps
+spec:
+  entryPoints: [web]
+  routes:
+    - match: Host(`rate.localhost`)
+      kind: Rule
+      middlewares:
+        - name: ratelimit-2-3
+      services:
+        - name: hello-go
+          port: 80
