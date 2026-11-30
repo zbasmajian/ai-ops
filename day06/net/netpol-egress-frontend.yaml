@@ -1,0 +1,37 @@
+# Day 6 · Exercise 2 — egress lockdown for the frontend app.
+# Selects app=python-api in namespace frontend and restricts its OUTBOUND traffic to only:
+#   1. DNS (UDP/TCP 53) to kube-system  -> so java-api.backend still resolves
+#   2. backend pods on TCP 8080         -> so /relay (python -> java) still works
+# Everything else outbound (e.g. https://example.com on 443) is denied.
+# NOTE: python calls the java Service on port 80, which DNATs to the pod's 8080;
+# Calico evaluates egress on the post-DNAT destination (pod:8080), so the rule is 8080, not 80.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-python-api
+  namespace: frontend
+spec:
+  podSelector:
+    matchLabels:
+      app: python-api
+  policyTypes:
+    - Egress
+  egress:
+    # 1. DNS resolution (CoreDNS lives in kube-system)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # 2. the only app path we need: python-api -> java-api pods on 8080
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: backend
+      ports:
+        - protocol: TCP
+          port: 8080
