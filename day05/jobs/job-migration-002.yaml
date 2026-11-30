@@ -1,0 +1,52 @@
+# Migration 002: add an index on greetings(source) and record version 002.
+# Idempotent (safe to run twice): IF NOT EXISTS on the index, and
+# ON CONFLICT DO NOTHING on the schema_migrations insert.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: db-migrations-002
+data:
+  002_add_source_index.sql: |
+    -- make sure the ledger exists even if 001 never ran (self-contained, idempotent)
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version    TEXT PRIMARY KEY,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    -- the actual change for 002: an index on the source column
+    CREATE INDEX IF NOT EXISTS greetings_source_idx ON greetings (source);
+    -- record that 002 has been applied; a second run hits the PK and is ignored
+    INSERT INTO schema_migrations (version) VALUES ('002') ON CONFLICT DO NOTHING;
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-migrate-002
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 900
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: postgres:16
+          command: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/migrations/002_add_source_index.sql"]
+          env:
+            - name: PGHOST
+              value: postgres.data
+            - name: PGDATABASE
+              value: app
+            - name: PGUSER
+              value: app
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: PGPASSWORD
+          volumeMounts:
+            - name: migrations
+              mountPath: /migrations
+      volumes:
+        - name: migrations
+          configMap:
+            name: db-migrations-002
