@@ -1,0 +1,18 @@
+mode: set
+example.com/goapi/main.go:11.2,11.34 1 1
+example.com/goapi/main.go:12.3,13.1 1 0
+example.com/goapi/main.go:14.2,14.17 1 1
+example.com/goapi/main.go:18.2,18.71 1 0
+example.com/goapi/main.go:19.3,21.1 2 0
+example.com/goapi/main.go:25.2,26.74 2 1
+example.com/goapi/main.go:27.3,29.1 2 1
+example.com/goapi/main.go:30.2,30.73 1 1
+example.com/goapi/main.go:31.3,33.1 2 1
+example.com/goapi/main.go:34.2,34.74 1 1
+example.com/goapi/main.go:35.3,41.1 2 1
+example.com/goapi/main.go:42.2,42.67 1 1
+example.com/goapi/main.go:43.3,44.17 2 1
+example.com/goapi/main.go:45.4,46.1 1 1
+example.com/goapi/main.go:47.3,54.5 2 1
+example.com/goapi/main.go:56.2,56.12 1 1
+example.com/goapi/main.go:60.2,65.1 5 0
