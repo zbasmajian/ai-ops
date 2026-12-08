@@ -1,0 +1,34 @@
+# Day 7 kind cluster: one control-plane node, laptop 8080 -> node 80 and laptop 8443 -> node 443.
+# Self-contained on purpose (no __SHARED_DIR__ placeholder, no Calico): Day 7 needs neither.
+# The extra NodePort mappings are kept so the same cluster also works for later days.
+#   kind create cluster --config heyjobs-labs/day07/kind-config.yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: ai-ops-training
+nodes:
+  - role: control-plane
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "ingress-ready=true"
+    extraPortMappings:
+      - containerPort: 80       # Traefik "web" entrypoint (hostPort 80 on the node)
+        hostPort: 8080          # -> http://<anything>.localhost:8080
+        protocol: TCP
+      - containerPort: 443      # Traefik "websecure" entrypoint (hostPort 443 on the node)
+        hostPort: 8443          # -> https://<anything>.localhost:8443
+        protocol: TCP
+      - containerPort: 30090    # NodePorts used by other days of the course
+        hostPort: 30090
+        protocol: TCP
+      - containerPort: 30500
+        hostPort: 30500
+        protocol: TCP
+      - containerPort: 30300
+        hostPort: 30300
+        protocol: TCP
+      - containerPort: 30081
+        hostPort: 30081
+        protocol: TCP
