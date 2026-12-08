@@ -72,7 +72,7 @@ Most "curl doesn't work" problems are one of these four:
 | Trap | What you see | Why | Fix |
 |---|---|---|---|
 | **PowerShell's `curl`** | red error text, or a table of `StatusCode`/`Content` | in Windows PowerShell 5.1, `curl` is an alias for `Invoke-WebRequest`, a different tool with different flags | use Git Bash, or type `curl.exe` in PowerShell |
-| **`curl localhost:8080`** | `404 page not found` | that 404 is **Traefik answering**: it works, but no route exists for the host `localhost`. Routes are per hostname | use a routed host: `curl http://hello-go.localhost:8080/hello` |
+| **`curl localhost:8080`** or **`localhost:8080/hello`** in the browser | `404 page not found` | that 404 is **Traefik answering**: it works, but no route exists for the host `localhost`. Routes are per hostname | use a routed host: `curl http://hello-go.localhost:8080/hello` |
 | **WSL / Ubuntu terminal** | `kubectl`: "current-context is not set"; `kind: command not found` | WSL is a separate Linux with its own tools and its own `~/.kube/config` | use Git Bash for this course, or install kind/kubectl/helm inside WSL too |
 | **Cluster still starting** | curl hangs or "connection refused" right after starting Docker | after a Docker restart the node takes 1–3 minutes to bring the API and pods back | wait, then `kubectl get pods -A` until everything is `Running` |
 
@@ -292,8 +292,22 @@ whose files `COPY` can see.
 
 ### The three apps
 
-All three listen on **port 8080** and answer `GET /hello` with JSON. They differ in what else they
-show, and that matters later:
+Inside its pod, each app listens on **port 8080** and answers `GET /hello` with JSON.
+
+> **Two different 8080s, don't mix them up.** This 8080 is the app's port **inside the pod**,
+> which you can't reach from your laptop. `localhost:8080` **on your laptop** is Traefik's front
+> door (the kind port mapping), and Traefik forwards a request only if its **hostname** matches a
+> route. So:
+>
+> | URL on your laptop | Result |
+> |---|---|
+> | `http://localhost:8080/hello` | `404 page not found`: Traefik answered; no route for the host `localhost` |
+> | `http://hello-go.localhost:8080/hello` | the Go app's JSON below (after Step 5 creates the routes) |
+>
+> Before Step 5 there are no routes at all, so every URL gives Traefik's 404 (and before Step 4,
+> there's no Traefik, so nothing answers on 8080).
+
+What each app answers once a request reaches it (they differ in ways that matter later):
 
 | App | `/hello` answer | `/healthz` | Unknown path like `/py/hello` |
 |---|---|---|---|
