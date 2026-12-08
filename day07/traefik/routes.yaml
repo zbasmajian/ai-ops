@@ -1,0 +1,45 @@
+# Day 7 · Exercise 2 — host + path routing on apps.localhost.
+#   apps.localhost/python -> hello-py    apps.localhost/java -> hello-java    apps.localhost/go -> hello-go
+# A StripPrefix middleware removes the /python|/java|/go segment so each app sees "/hello",
+# not "/python/hello" (the Python/Java apps only serve /hello and would 404 otherwise).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: strip-app-prefixes
+  namespace: apps
+spec:
+  stripPrefix:
+    prefixes:
+      - /python
+      - /java
+      - /go
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: hello-routes
+  namespace: apps
+spec:
+  entryPoints: [web]
+  routes:
+    - match: Host(`apps.localhost`) && PathPrefix(`/python`)
+      kind: Rule
+      middlewares:
+        - name: strip-app-prefixes
+      services:
+        - name: hello-py
+          port: 80
+    - match: Host(`apps.localhost`) && PathPrefix(`/java`)
+      kind: Rule
+      middlewares:
+        - name: strip-app-prefixes
+      services:
+        - name: hello-java
+          port: 80
+    - match: Host(`apps.localhost`) && PathPrefix(`/go`)
+      kind: Rule
+      middlewares:
+        - name: strip-app-prefixes
+      services:
+        - name: hello-go
+          port: 80

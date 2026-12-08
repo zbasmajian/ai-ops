@@ -1,0 +1,17 @@
+# Day 7 · Exercise 5 — change the split to 90/10 and re-apply (same TraefikService name,
+# so `kubectl apply` updates it in place). The v1/v2 Deployments/Services from the course
+# weighted.yaml stay as they are; only the weights change.
+apiVersion: traefik.io/v1alpha1
+kind: TraefikService
+metadata:
+  name: hello-go-weighted
+  namespace: apps
+spec:
+  weighted:
+    services:
+      - name: hello-go-v1
+        port: 80
+        weight: 90
+      - name: hello-go-v2
+        port: 80
+        weight: 10

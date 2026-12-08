@@ -1,0 +1,42 @@
+# Day 7 · Exercise 7 — HTTPS for the Java API with an mkcert certificate.
+# Create the TLS Secret first (never commit the key):
+#   mkcert hello-java.localhost
+#   kubectl -n apps create secret tls hello-java-tls \
+#     --cert=hello-java.localhost.pem --key=hello-java.localhost-key.pem
+# Needs the https-redirect Middleware from middlewares.yaml (redirectScheme -> https, port 8443).
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: hello-java-tls
+  namespace: apps
+spec:
+  entryPoints: [websecure]              # the 443 entrypoint (laptop 8443)
+  routes:
+    - match: Host(`hello-java.localhost`)
+      kind: Rule
+      services:
+        - name: hello-java
+          port: 80                      # Traefik ends TLS and talks plain HTTP to the Service
+  tls:
+    secretName: hello-java-tls          # kubernetes.io/tls Secret: tls.crt + tls.key
+---
+# Plain HTTP for the same host -> 301 to https://hello-java.localhost:8443/...
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: hello-java-http-redirect
+  namespace: apps
+spec:
+  entryPoints: [web]
+  routes:
+    - match: Host(`hello-java.localhost`)
+      kind: Rule
+      # The host Ingress (hello-hosts) also has a router for hello-java.localhost on "web", with the
+      # longer rule Host(...) && PathPrefix(`/`). Traefik picks the LONGEST rule unless told
+      # otherwise, so without this priority the redirect would never fire.
+      priority: 1000
+      middlewares:
+        - name: https-redirect
+      services:
+        - name: hello-java
+          port: 80
