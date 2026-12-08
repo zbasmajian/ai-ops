@@ -51,4 +51,27 @@ curl http://hello-go.localhost:8080/hello
 - Traefik turns Ingress `pathType: Prefix` into a string prefix: `/go` also matches `/gopher`.
 - An HTTP→HTTPS redirect IngressRoute loses to an Ingress router for the same host (the longer rule
   wins) unless I give it `priority:`.
+- `https://hello-java.localhost:8443/hello` works although no Service or Ingress says 8443 or 443.
+  8443 is only the laptop side of the kind mapping (host 8443 → node 443, `kind-config.yaml`);
+  Traefik's `websecure` entrypoint listens on node 443 (`hostPort: 443` in `values-kind.yaml`).
+  An Ingress with no `entryPoints` annotation is served on every entrypoint (web and websecure),
+  and the Helm chart turns TLS on for the whole `websecure` entrypoint
+  (`ports.websecure.tls.enabled: true` by default), so with no `tls:` block in the Ingress Traefik
+  uses its self-signed default cert (hence `curl -k` or a browser warning). Traefik ends
+  TLS, then talks plain HTTP to Service port 80 → container 8080. The Ingress only says which host
+  and path go to which Service port; the ports people connect to belong to the controller.
+- Why `ingress-host.yaml` and `apps.yaml` only say port 80: one request is two connections, and
+  each has its own ports.
+  - Front door, me → Traefik: laptop 8443 → node 443 (`kind-config.yaml`) → `websecure`
+    entrypoint (`values-kind.yaml`). Traefik ends TLS here and reads the `Host` header. Neither
+    `apps.yaml` nor the Ingress is involved yet.
+  - Back door, Traefik → app: the Ingress rule for `hello-java.localhost` points at Service
+    `hello-java` port 80 (`ingress-host.yaml`), and the Service sends 80 → container 8080
+    (`apps.yaml`).
+  - So the Ingress `port: 80` means "send it to this Service port", not "listen on 80". The same
+    rule serves both `http://hello-java.localhost:8080` and `https://hello-java.localhost:8443`
+    (`curl -k` for the second). Like a hotel: guests come in by the street door or the garage
+    door, and reception sends everyone to room 80 by the name they ask for.
+  - To limit a rule to one door, add the annotation
+    `traefik.ingress.kubernetes.io/router.entrypoints: web` (or `websecure`) to the Ingress.
 - ...
