@@ -72,6 +72,22 @@ jq -r '.packages[]   | select(.name=="flask") | .versionInfo' sbom.spdx.json    
 ```
 Generate the SBOM against the image **digest**, not a tag, so it describes exact bytes.
 
+Getting that digest (the bit I was lost on):
+- A tag is a movable label; a digest (`sha256:…`) is a hash of the bytes. A local image only gets a
+  shareable digest once it's **pushed to a registry**, which is why the lab starts a throwaway one:
+  ```bash
+  docker run -d -p 5001:5000 --name day08-registry registry:2   # registry on localhost:5001
+  docker tag  hello-py-app:1.1 localhost:5001/hello-py-app:1.1  # name it for that registry
+  docker push localhost:5001/hello-py-app:1.1                   # last line prints the digest
+  REF=$(docker inspect --format '{{index .RepoDigests 0}}' localhost:5001/hello-py-app:1.1)
+  ```
+- My digest is not yours: never paste a hash from the notes. `REF` dies with the terminal, so
+  re-run that last line in a new window; `echo "$REF"` to check.
+- jq filter = a pipeline: `.components[]` (each item) `| select(.name=="flask")` (keep matches)
+  `| .version` (pick a field); `-r` drops the quotes.
+- `trivy sbom sbom.cyclonedx.json`: scan the inventory, not the image. Keep each release's
+  SBOM and you can rescan old releases against new CVEs without pulling them.
+
 ---
 
 ## 3. cosign — sign, attest, verify
@@ -91,6 +107,16 @@ cosign verify-attestation --key cosign.pub --type cyclonedx --insecure-ignore-tl
 - **`verify`** checks the image signature; **`verify-attestation`** checks a signed statement
   *about* the image (here, its SBOM).
 - **The private key never gets committed.** Verifiers need only `cosign.pub` (no password).
+- The password from `generate-key-pair` encrypts `cosign.key` on disk, so a leaked key file is
+  useless without it. Feed it to cosign without leaving it in shell history:
+  `read -rsp "cosign key password: " COSIGN_PASSWORD; echo; export COSIGN_PASSWORD`
+  (`-s` hides typing, `-r` keeps backslashes, `export` lets cosign see it).
+- The signature isn't a file I keep: `cosign sign` pushes it into the registry, next to the
+  image, keyed by digest. `--key` = key-based signing (without it cosign goes "keyless" via a
+  browser OIDC login).
+- The signing-config trick in one line: cosign 3 wants to log every signature in the public
+  Rekor log + get a public timestamp (TSA). For a `localhost` registry that makes no sense, and
+  `--tlog-upload=false` is gone in v3, so I give it a config with those services deleted.
 
 ### cosign 3.x gotchas (all hit on Day 8)
 1. **New bundle format needs a signing-config.** cosign 3.0+ defaults to it, which wants a
