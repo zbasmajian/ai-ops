@@ -255,78 +255,268 @@ almost all of them:
 
 ## Step 5. SBOMs
 
-An SBOM answers "what's inside?" without the image: which version of openssl, which licences, does
-log4j appear anywhere? Scanners can work from an SBOM too.
+An **SBOM** (Software Bill of Materials) is an ingredients list for an image: a JSON file naming
+every package inside it (OS packages, Python libraries, their versions and licences). With it you
+can answer "do we ship log4j anywhere?" or "which openssl is in this?" **without pulling or running
+the image**, and scanners can check it for CVEs.
 
-Generate both formats from an image. Use the **digest**, so the SBOM describes exact bytes:
+This step does four things:
+
+1. **5a.** Give the image a fixed, exact identity: its **digest**.
+2. **5b.** Generate an SBOM of that digest in both standard formats.
+3. **5c.** Ask both SBOMs the same question, to see they hold the same facts in different layouts.
+4. **5d.** Scan the SBOM for vulnerabilities instead of the image.
+
+Before you start, check that the Day 6 image still exists:
 
 ```bash
-docker run -d -p 5001:5000 --name day08-registry registry:2           # a local registry (Day 2)
-docker tag hello-py-app:1.1 localhost:5001/hello-py-app:1.1
-docker push localhost:5001/hello-py-app:1.1
-#  1.1: digest: sha256:e666d720baa5722cdacf6b2576a2dcbc51d0269300f95a0083eeab473273199b
-REF=localhost:5001/hello-py-app@sha256:e666d720baa5722cdacf6b2576a2dcbc51d0269300f95a0083eeab473273199b
+docker images hello-py-app            # should list tag 1.1
+```
 
+### 5a. Get a digest (why there's a registry here)
+
+A **tag** (`hello-py-app:1.1`) is just a label, and it can be moved to point at other bytes (Step 7
+does exactly that on purpose). A **digest** (`sha256:...`) is a hash of the image's contents, so it
+always means the same bytes. The SBOM, and later the signature, should describe the digest.
+
+A local image doesn't get a shareable digest until it's pushed to a registry, so run a small
+registry on your machine and push to it:
+
+```bash
+docker run -d -p 5001:5000 --name day08-registry registry:2
+```
+
+| Piece | Meaning |
+|---|---|
+| `registry:2` | Docker's official registry image (as on Day 2) |
+| `-d` | run in the background |
+| `-p 5001:5000` | the registry listens on 5000 inside the container; you reach it on **localhost:5001** (5001 avoids clashing with anything already on 5000) |
+| `--name day08-registry` | a name to refer to it later; Part D removes it by this name |
+
+```bash
+docker tag hello-py-app:1.1 localhost:5001/hello-py-app:1.1
+```
+
+Gives the existing image a second name; nothing is copied. The `localhost:5001/` prefix tells
+Docker which registry that name belongs to (without it, `docker push` would try Docker Hub).
+
+```bash
+docker push localhost:5001/hello-py-app:1.1
+#  ...
+#  1.1: digest: sha256:e666d720baa5722cdacf6b2576a2dcbc51d0269300f95a0083eeab473273199b size: 1993
+```
+
+Uploads the image. The **last line** is the one you need: the digest.
+
+Save the full reference in a shell variable so you never retype the hash:
+
+```bash
+REF=$(docker inspect --format '{{index .RepoDigests 0}}' localhost:5001/hello-py-app:1.1)
+echo "$REF"
+#  localhost:5001/hello-py-app@sha256:e666d720baa5722cdacf6b2576a2dcbc51d0269300f95a0083eeab473273199b
+```
+
+- `docker inspect --format '{{index .RepoDigests 0}}'` prints the `registry/name@sha256:...` that
+  the push just recorded. (Typing it by hand works too:
+  `REF=localhost:5001/hello-py-app@sha256:<your digest>`.)
+- `name@sha256:...` means "**this exact image**"; `name:1.1` means "whatever the tag points to now".
+
+> ⚠️ **Your digest will be different from mine.** It's a hash of *your* build. Never paste the
+> `e666d720…` from this page: every later command would fail with `manifest unknown`.
+>
+> ⚠️ `REF` lives only in **this Git Bash window**. If you open a new terminal for Steps 6–7, run
+> the `REF=$(docker inspect ...)` line again. Check it any time with `echo "$REF"`: if it prints an
+> empty line, it's not set.
+
+### 5b. Generate the SBOMs
+
+```bash
 syft "$REF" -o cyclonedx-json=sbom.cyclonedx.json
 syft "$REF" -o spdx-json=sbom.spdx.json
 ```
 
-`-o FORMAT=FILE` writes that format to that file (repeat `-o` for several). `IMAGE@sha256:...`
-addresses an image by digest instead of a tag.
+- `syft` pulls the image from the registry, opens every layer, and lists every package it
+  recognises (Debian `dpkg` packages, Python packages, ...).
+- `-o FORMAT=FILE` writes that format to that file. Both in one run also works:
+  `syft "$REF" -o cyclonedx-json=sbom.cyclonedx.json -o spdx-json=sbom.spdx.json`.
+- The files are written to **the folder you're in** (check with `pwd`). My copies are in
+  [`security/`](security/).
 
-Ask both files the same question:
+**Why two formats?** They're the two industry standards, and tools or customers may require
+either:
+
+| | CycloneDX | SPDX |
+|---|---|---|
+| from | OWASP | Linux Foundation (an ISO standard) |
+| focus | security: what scanners like | licences: what legal / compliance asks for |
+| list of packages | `.components[]` | `.packages[]` |
+| version field | `.version` | `.versionInfo` |
+| package URL (`pkg:pypi/flask@3.0.3`) | `.purl` | `.externalRefs[] \| select(.referenceType=="purl")` |
+
+### 5c. Ask both files the same question
+
+"Which version of flask is in this image?"
 
 ```bash
 jq -r '.components[] | select(.name=="flask") | .version'     sbom.cyclonedx.json     # 3.0.3
 jq -r '.packages[]   | select(.name=="flask") | .versionInfo' sbom.spdx.json          # 3.0.3
 ```
 
-| | CycloneDX | SPDX |
-|---|---|---|
-| list of packages | `.components[]` | `.packages[]` |
-| version field | `.version` | `.versionInfo` |
-| package URL (`pkg:pypi/flask@3.0.3`) | `.purl` | `.externalRefs[] \| select(.referenceType=="purl")` |
-| origin | OWASP, security-focused | Linux Foundation, licence-focused, an ISO standard |
+Read the jq filter left to right, like a pipeline:
 
-`jq` reading: `.components[]` = each element of the array; `select(cond)` keeps those where cond is
-true; `.version` picks a field; `-r` prints raw strings without quotes.
+| Piece | Means |
+|---|---|
+| `.components[]` | take each item of the `components` array, one at a time |
+| `\|` | hand each item to the next filter |
+| `select(.name=="flask")` | keep only items whose `name` is `flask` |
+| `.version` | print that item's `version` field |
+| `-r` | print `3.0.3`, not `"3.0.3"` (raw, no quotes) |
 
-Scan the SBOM instead of the image (fast, offline from the image):
+Same answer, different paths: that's the whole difference between the formats in practice. Try
+other names (`requests`, `openssl`, `pip`), or count what Syft found:
+
+```bash
+jq '.components | length' sbom.cyclonedx.json      # number of packages in the image
+```
+
+### 5d. Scan the SBOM instead of the image
 
 ```bash
 trivy sbom sbom.cyclonedx.json --severity HIGH,CRITICAL
 ```
 
+Trivy reads the package list from the file and checks it against its CVE database. It never
+touches the image, so it's fast and works when the image isn't around. Expect about the same
+findings as `trivy image` on `hello-py-app:1.1` (0 CRITICAL, a few dozen OS HIGHs).
+
+**Why this matters:** new CVEs are published every day. Keep the SBOM of every release, and
+tomorrow you can rescan old releases ("are we hit by today's CVE?") without pulling any of them.
+
 > SBOM files are big (my SPDX one is ~1.1 MB). They're build outputs: attach them to releases or to
 > the image (Step 7), rather than committing every regeneration to git.
 
+### How Step 5 connects to Steps 6–7
+
+Everything here points at `$REF`, the digest. Step 6 **signs** that digest; Step 7 attaches
+`sbom.cyclonedx.json` to it as a signed **attestation**, then moves the tag to show the signature
+stays with the digest. So before moving on: `echo "$REF"` should print `...@sha256:...`, and
+`sbom.cyclonedx.json` should be in your current folder.
+
 ## Step 6. Sign an image by digest
 
-A signature lets anyone with your **public** key check that an image digest is one you vouched
-for. Signatures are stored in the registry next to the image.
+Step 5 told you **what's inside** the image. Step 6 answers a different question: **is this
+really the image we built?** Anyone can push an image called `hello-py-app` to a registry. A
+**signature** is your proof that *you* vouched for one specific digest.
+
+This step does four things:
+
+1. **6a.** Make a key pair: a private key to sign with, a public key for others to check with.
+2. **6b.** Work around a cosign 3.x default that doesn't fit a local lab (a "signing config").
+3. **6c.** Give cosign the key's password without typing it on the command line.
+4. **6d.** Sign the digest from Step 5 and push the signature to the registry.
+
+Check first that `REF` from Step 5 is still set (same terminal window):
+
+```bash
+echo "$REF"        # must print localhost:5001/hello-py-app@sha256:...
+```
+
+If it's empty, re-run the `REF=$(docker inspect ...)` line from Step 5a.
+
+### How signing works (the 30-second version)
+
+```
+ private key (cosign.key, SECRET)  ──sign──►  signature of sha256:e666d720…  ──stored in──►  registry
+ public key  (cosign.pub, shared)  ──verify─►  "yes, the holder of the private key signed exactly these bytes"
+```
+
+- Only the **private** key can create a signature. Keep it secret: whoever has it can sign as you.
+- The **public** key can only *check* signatures. Give it to anyone: CI, the cluster, teammates.
+- What gets signed is the **digest**, a hash of the image's bytes. Change one byte and the digest
+  changes, so the old signature no longer matches. That's what Step 7 proves.
+- cosign stores the signature **in the registry, next to the image**, as an extra artifact. You
+  don't keep signature files around; verifiers fetch it from the registry.
+
+### 6a. Make a key pair
 
 ```bash
 cosign generate-key-pair
 #  Enter password for private key: ********
-#  Private key written to cosign.key          ← SECRET: never commit (add to .gitignore)
+#  Enter password for private key again: ********
+#  Private key written to cosign.key          ← SECRET: never commit
 #  Public key written to cosign.pub           ← share freely: verifiers need only this
 ```
 
-**The cosign 3.x trap.** cosign 3 by default signs into the public Sigstore infrastructure (the Rekor
-transparency log). A local, plain-HTTP registry with a local key doesn't fit that, and
-`--tlog-upload=false` is rejected in v3. The fix cosign suggests: a **signing config** without the
-transparency-log and timestamp services:
+- It asks for a password and uses it to **encrypt `cosign.key` on disk**. If the file leaks, it's
+  useless without the password. Pick one and remember it: you need it in 6c.
+- Both files land in **the folder you're in** (check with `pwd`).
+- `cosign.key` must never reach git. This repo's `.gitignore` already has a `*.key` rule; check with
+  `git check-ignore cosign.key` (it prints the name if it's ignored). My public key is in
+  [`security/cosign.pub`](security/cosign.pub); there is deliberately no `cosign.key` next to it.
+
+### 6b. The cosign 3.x trap: a signing config without the public log
+
+By default cosign 3 does two extra things when it signs, both using **public Sigstore services on
+the internet**:
+
+| Service | What it does | Why it doesn't fit here |
+|---|---|---|
+| **Rekor** (transparency log) | writes a public, permanent record "this key signed this digest at this time" | it would publish a record about `localhost:5001`, an image nobody else can reach |
+| **TSA** (timestamp authority) | adds a trusted timestamp to the signature | same: public service, local lab |
+
+Older cosign had `--tlog-upload=false` to switch Rekor off. **cosign 3 rejects that flag.** Its
+suggested fix: give it a **signing config** (a JSON file listing which services to use) that
+simply doesn't list Rekor or the TSA.
 
 ```bash
 curl -sSL https://raw.githubusercontent.com/sigstore/root-signing/refs/heads/main/targets/signing_config.v0.2.json \
   | jq 'del(.rekorTlogUrls) | del(.rekorTlogConfig) | del(.tsaUrls) | del(.tsaConfig)' > sc-no-tlog.json
 ```
 
-Write it from Git Bash: a UTF-8 **BOM** (what PowerShell adds) makes cosign fail with
-`proto: syntax error (line 1:1): invalid value`. My copy: [`security/sc-no-tlog.json`](security/sc-no-tlog.json).
+Read it as a pipeline:
+
+| Piece | Means |
+|---|---|
+| `curl -sSL URL` | download Sigstore's official signing config. `-s` silent, `-S` still show errors, `-L` follow redirects |
+| `\| jq '...'` | edit the JSON on the way through |
+| `del(.rekorTlogUrls) \| del(.rekorTlogConfig)` | delete the Rekor entries |
+| `del(.tsaUrls) \| del(.tsaConfig)` | delete the timestamp-authority entries |
+| `> sc-no-tlog.json` | save the result: the same config, minus the two public services |
+
+Look at it: `cat sc-no-tlog.json`. It's small (mine: [`security/sc-no-tlog.json`](security/sc-no-tlog.json)).
+You'll pass this file to every `cosign sign` and `cosign attest` with `--signing-config`.
+
+> ⚠️ **Create this file from Git Bash, not PowerShell.** PowerShell's `>` writes a hidden UTF-8
+> **BOM** (a few invisible bytes) at the start of the file, and cosign then fails with
+> `proto: syntax error (line 1:1): invalid value`. If you hit that, re-run the command above in
+> Git Bash.
+
+### 6c. Give cosign the password
+
+cosign needs the key's password to unlock `cosign.key`. If the `COSIGN_PASSWORD` environment
+variable is set, it uses that instead of prompting:
 
 ```bash
 read -rsp "cosign key password: " COSIGN_PASSWORD; echo; export COSIGN_PASSWORD
+```
+
+| Piece | Means |
+|---|---|
+| `read COSIGN_PASSWORD` | read what you type into a shell variable called `COSIGN_PASSWORD` |
+| `-r` | take backslashes literally (so a `\` in your password stays a `\`) |
+| `-s` | **silent**: don't show what you type on screen |
+| `-p "..."` | show this prompt first |
+| `; echo` | print a newline, because `-s` swallowed the one from your Enter key |
+| `export COSIGN_PASSWORD` | make the variable visible to programs you start (cosign), not just the shell |
+
+Why not just `export COSIGN_PASSWORD=mypassword`? Because that would save the password in plain
+text in your shell history (`~/.bash_history`). `read -s` keeps it out.
+
+Like `REF`, it lasts only for this terminal window.
+
+### 6d. Sign the digest
+
+```bash
 cosign sign --key cosign.key --signing-config sc-no-tlog.json --allow-insecure-registry --yes "$REF"
 #  Signing artifact...
 #  Pushing signature to: localhost:5001/hello-py-app
@@ -334,11 +524,34 @@ cosign sign --key cosign.key --signing-config sc-no-tlog.json --allow-insecure-r
 
 | Flag | Why |
 |---|---|
-| `--key cosign.key` | key-based signing (the default is "keyless" with an OIDC login) |
-| `--signing-config sc-no-tlog.json` | don't upload to Rekor / a timestamp authority |
-| `--allow-insecure-registry` | the local registry is plain HTTP |
-| `--yes` | skip the "this will be public" confirmation |
-| `"$REF"` (by **digest**) | sign the bytes, not a movable name |
+| `--key cosign.key` | sign with your private key. Without it, cosign does "keyless" signing: it opens a browser for an OIDC login (GitHub, Google, ...) and uses a short-lived certificate instead |
+| `--signing-config sc-no-tlog.json` | use the config from 6b: no Rekor upload, no timestamp authority |
+| `--allow-insecure-registry` | the local registry speaks plain HTTP, not HTTPS. Without it: `http: server gave HTTP response to HTTPS client` |
+| `--yes` | skip the "this may be published publicly, continue?" question |
+| `"$REF"` (by **digest**) | sign the exact bytes, not the movable tag. Signing `:1.1` works too, but cosign would just resolve the tag to a digest and warn you; using the digest says what you mean |
+
+**"Pushing signature to: localhost:5001/hello-py-app"** means the signature is now stored in the
+registry, in the same repository as the image. Optional, to see it listed:
+
+```bash
+cosign tree --allow-insecure-registry "$REF"
+#  📦 Supply Chain Security Related artifacts for an image: localhost:5001/hello-py-app@sha256:e666d720…
+#  └── 🔐 Signatures for an image tag: ...
+```
+
+(I didn't capture this output in my run; the exact layout depends on the cosign version.)
+
+### What you have after Step 6
+
+| Thing | Where | Secret? |
+|---|---|---|
+| `cosign.key` | current folder | **yes**: never commit, never share |
+| `cosign.pub` | current folder | no: verifiers need it |
+| `sc-no-tlog.json` | current folder | no |
+| the signature | registry, attached to `$REF`'s digest | no |
+
+Nothing has been **verified** yet. Signing only creates the proof; Step 7 checks it with
+`cosign.pub` and then tries to fool it.
 
 ## Step 7. Attest, verify, tamper
 
