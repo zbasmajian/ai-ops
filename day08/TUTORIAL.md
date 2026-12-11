@@ -40,6 +40,8 @@ vulnerability database and the distros move, so yours will differ a little.
 | cosign | signing and verifying | `winget install Sigstore.Cosign` | `brew install cosign` | `cosign version` |
 | jq | querying JSON | (Day 1) | | `jq --version` |
 
+**Run every command in this tutorial in Git Bash, not PowerShell.** Variables (`REF=...`),
+`read -rsp` and `>` redirection all behave differently in PowerShell, and Steps 5–6 break there.
 Reopen Git Bash after installing. Images from Day 6 (`hello-py-app:1.1`, `hello-java-app:1.1`)
 should exist locally.
 
@@ -311,14 +313,27 @@ Uploads the image. The **last line** is the one you need: the digest.
 Save the full reference in a shell variable so you never retype the hash:
 
 ```bash
-REF=$(docker inspect --format '{{index .RepoDigests 0}}' localhost:5001/hello-py-app:1.1)
+REF=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' localhost:5001/hello-py-app:1.1 | grep '^localhost:5001/')
 echo "$REF"
 #  localhost:5001/hello-py-app@sha256:e666d720baa5722cdacf6b2576a2dcbc51d0269300f95a0083eeab473273199b
 ```
 
-- `docker inspect --format '{{index .RepoDigests 0}}'` prints the `registry/name@sha256:...` that
-  the push just recorded. (Typing it by hand works too:
-  `REF=localhost:5001/hello-py-app@sha256:<your digest>`.)
+| Piece | Means |
+|---|---|
+| `REF=$( ... )` | run the command inside and store its output in `REF` (Git Bash syntax) |
+| `docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}'` | print every `name@sha256:...` Docker has recorded for this image, one per line |
+| `\| grep '^localhost:5001/'` | keep only the line for **our** registry |
+
+Why the `grep`: an image can have several recorded digests (mine had `hello-py-app@sha256:…`
+from an earlier push *and* `localhost:5001/hello-py-app@sha256:…`). Taking just the first one can
+give you a reference without `localhost:5001/`, and syft then looks for it on Docker Hub and fails.
+Typing it by hand works too: `REF=localhost:5001/hello-py-app@sha256:<your digest>`.
+
+> ⚠️ **Git Bash, not PowerShell.** If your prompt starts with `PS C:\...>`, you're in PowerShell,
+> and `REF=...` fails with `The term 'REF=$(docker inspect ...' is not recognized`. Open Git Bash
+> (prompt ends in `$`). PowerShell's equivalent, if you must:
+> `$REF = docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' localhost:5001/hello-py-app:1.1 | Select-String '^localhost:5001/' | ForEach-Object { $_.Line }`
+> but Step 6 needs Git Bash anyway.
 - `name@sha256:...` means "**this exact image**"; `name:1.1` means "whatever the tag points to now".
 
 > ⚠️ **Your digest will be different from mine.** It's a hash of *your* build. Never paste the
@@ -421,7 +436,7 @@ Check first that `REF` from Step 5 is still set (same terminal window):
 echo "$REF"        # must print localhost:5001/hello-py-app@sha256:...
 ```
 
-If it's empty, re-run the `REF=$(docker inspect ...)` line from Step 5a.
+If it's empty, re-run the `REF=$(docker inspect ... | grep ...)` line from Step 5a.
 
 ### How signing works (the 30-second version)
 

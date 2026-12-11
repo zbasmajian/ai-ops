@@ -79,8 +79,11 @@ Getting that digest (the bit I was lost on):
   docker run -d -p 5001:5000 --name day08-registry registry:2   # registry on localhost:5001
   docker tag  hello-py-app:1.1 localhost:5001/hello-py-app:1.1  # name it for that registry
   docker push localhost:5001/hello-py-app:1.1                   # last line prints the digest
-  REF=$(docker inspect --format '{{index .RepoDigests 0}}' localhost:5001/hello-py-app:1.1)
+  REF=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' localhost:5001/hello-py-app:1.1 | grep '^localhost:5001/')
   ```
+- An image can have several recorded digests (one per registry it was pushed to): `grep` for the
+  `localhost:5001/` one, don't just take the first. And this is **Git Bash** syntax: in
+  PowerShell `REF=...` is "not recognized".
 - My digest is not yours: never paste a hash from the notes. `REF` dies with the terminal, so
   re-run that last line in a new window; `echo "$REF"` to check.
 - jq filter = a pipeline: `.components[]` (each item) `| select(.name=="flask")` (keep matches)
