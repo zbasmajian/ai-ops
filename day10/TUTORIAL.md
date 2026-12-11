@@ -583,7 +583,7 @@ starts WSL's Bash, not Git Bash). Use the PowerShell version, which sends the sa
 #  POST pypi/hosted -> HTTP 201
 # running it again prints HTTP 400 for all three: "already exists"
 
-Invoke-RestMethod "$NX/repositories" -Headers $NX_AUTH | Where-Object type -eq hosted | Format-Table name, format
+(Invoke-RestMethod "$NX/repositories" -Headers $NX_AUTH) | Where-Object type -eq hosted | Format-Table name, format
 #  name            format
 #  ----            ------
 #  maven-releases  maven2
@@ -598,6 +598,10 @@ Invoke-RestMethod "$NX/repositories" -Headers $NX_AUTH | Where-Object type -eq h
   disabled"*: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, once.
 - `Where-Object type -eq hosted` keeps only hosted repositories (Bash used jq's
   `select(.type=="hosted")`, which breaks in PowerShell: rule 4).
+- The **parentheses around `Invoke-RestMethod`** matter: in Windows PowerShell 5.1, when the API
+  answers with a JSON list, `Invoke-RestMethod` passes the whole list down the pipe as *one* item,
+  so `Where-Object` finds nothing and you get an empty table. `( ... )` runs the call first and
+  then sends the items one by one.
 
 **Docker login needs two more things:**
 
@@ -753,6 +757,7 @@ I did exactly this after capturing the outputs: the cluster is back to `apps` + 
 | Nexus pod `0/1 Running` for minutes | slow start (probe waits up to ~6 min) | wait; `kubectl -n platform logs deploy/nexus -f` |
 | `docker login localhost:30500`: 403 | **EULA not accepted** (or DockerToken realm off) | accept in the UI; enable the realm (Step 7) |
 | `nexus-repos.ps1`: HTTP 400 | the repository exists already | fine; anything else prints the error body and stops |
+| `Invoke-RestMethod ... \| Where-Object ...` prints nothing, but the data exists | PowerShell 5.1 sends a JSON list down the pipe as one item | wrap the call: `(Invoke-RestMethod ...) \| Where-Object ...` |
 | Nexus OOMKilled / node slow | not enough memory | give Docker ≥ 8 GB; stop other workloads |
 
 ---
