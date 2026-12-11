@@ -1,0 +1,34 @@
+# Added by `platform.ps1 new <app> -Canary`: release __APP__ through Flagger (Day 22). Needs Flagger + the
+# load tester from hello-config's infrastructure/. With a Canary, Flagger owns the Services __APP__,
+# __APP__-primary and __APP__-canary, so `new -Canary` removes k8s/service.yaml.
+apiVersion: flagger.app/v1beta1
+kind: Canary
+metadata: {name: __APP__, namespace: __APP__}
+spec:
+  provider: traefik
+  targetRef: {apiVersion: apps/v1, kind: Deployment, name: __APP__}
+  progressDeadlineSeconds: 120
+  service: {port: 80, targetPort: 8080}
+  analysis:
+    interval: 15s
+    threshold: 3
+    maxWeight: 50
+    stepWeight: 10
+    metrics:
+      - {name: request-success-rate, interval: 1m, thresholdRange: {min: 99}}
+      - {name: request-duration, interval: 1m, thresholdRange: {max: 500}}
+    webhooks:
+      - name: smoke-test
+        type: pre-rollout
+        url: http://flagger-loadtester.podinfo/
+        timeout: 15s
+        metadata:
+          type: bash
+          cmd: "curl -sf http://__APP__-canary.__APP__/readyz"
+      - name: load-test
+        type: rollout
+        url: http://flagger-loadtester.podinfo/
+        timeout: 5s
+        metadata:
+          type: cmd
+          cmd: "hey -z 2m -q 10 -c 2 -host __APP__.localhost http://traefik.traefik/healthz"

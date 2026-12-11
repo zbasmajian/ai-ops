@@ -1,0 +1,7 @@
+# Only for Exercise 2. Remove it in Exercise 3: with a Canary, Flagger creates and owns the Service "hello-py".
+apiVersion: v1
+kind: Service
+metadata: {name: hello-py, namespace: hello}
+spec:
+  selector: {app: hello-py}
+  ports: [{name: http, port: 80, targetPort: http}]

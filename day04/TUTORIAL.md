@@ -1,5 +1,16 @@
 # Day 4 tutorial: data services on Kubernetes (Postgres, S3, NATS) and Appwrite
 
+## Purpose
+
+Run the data services real apps depend on (Postgres, S3-compatible object storage, NATS JetStream) inside the cluster, connect your apps to them, and prove the data survives restarts. Also a first look at Appwrite, a backend platform. Stateful services are where most production incidents and data-loss stories come from, so knowing how they are stored matters.
+
+**By the end of this day you can:**
+
+- keep credentials in Secrets and run Postgres as a StatefulSet
+- write rows from Python and Java and prove durability across pod restarts
+- use object storage (SeaweedFS) and a message stream (NATS JetStream)
+- install and explore Appwrite
+
 A step-by-step walkthrough you can do from zero. Every file is explained line by line, every
 command says what it does and what you should see. Homework solutions are in
 [`HOMEWORK-ANSWERS.md`](HOMEWORK-ANSWERS.md). My kubectl reference notes for Days 3–4 are in

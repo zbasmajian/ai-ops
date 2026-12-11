@@ -1,0 +1,27 @@
+# Exercise 3: hello-py released through Flagger, same policy as podinfo.
+apiVersion: flagger.app/v1beta1
+kind: Canary
+metadata: {name: hello-py, namespace: hello}
+spec:
+  provider: traefik
+  targetRef: {apiVersion: apps/v1, kind: Deployment, name: hello-py}
+  progressDeadlineSeconds: 120
+  service:
+    port: 80
+    targetPort: 8080
+  analysis:
+    interval: 15s
+    threshold: 3
+    maxWeight: 50
+    stepWeight: 10
+    metrics:
+      - {name: request-success-rate, interval: 1m, thresholdRange: {min: 99}}
+      - {name: request-duration, interval: 1m, thresholdRange: {max: 500}}
+    webhooks:
+      - name: load-test
+        type: rollout
+        url: http://flagger-loadtester.podinfo/      # Day 22's load tester, reached across namespaces
+        timeout: 5s
+        metadata:
+          type: cmd
+          cmd: "hey -z 2m -q 10 -c 2 -host hello-py.localhost http://traefik.traefik/healthz"

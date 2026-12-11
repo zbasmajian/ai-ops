@@ -1,0 +1,14 @@
+{
+  "timezone": "UTC",
+  "rotation": "weekly",
+  "start": "2026-12-07",
+  "people": [
+    {"name": "Ana",  "email": "ana@heyjob.local"},
+    {"name": "Ben",  "email": "ben@heyjob.local"},
+    {"name": "Cleo", "email": "cleo@heyjob.local"}
+  ],
+  "overrides": [
+    {"from": "2026-12-21", "to": "2026-12-27", "primary": "ben@heyjob.local", "secondary": "ana@heyjob.local", "reason": "Cleo on holiday (Christmas week): Ben covers primary"}
+  ],
+  "escalation": {"acknowledge_within_minutes": 5, "then": "secondary", "then_after_minutes": 15, "finally": "team-lead@heyjob.local"}
+}

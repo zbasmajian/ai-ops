@@ -1,0 +1,5 @@
+# Homework Exercise 3: a merge patch for the ExternalSecret's refresh interval.
+#   kubectl -n apps patch externalsecret db-credentials --type merge --patch-file heyjobs-labs\day16\refresh-10s.yaml
+# (A file, because Windows PowerShell 5.1 strips the double quotes out of an inline JSON -p '{...}'.)
+spec:
+  refreshInterval: 10s

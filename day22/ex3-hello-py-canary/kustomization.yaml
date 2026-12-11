@@ -1,0 +1,8 @@
+# Exercise 3: service.yaml is gone (Flagger owns hello-py, hello-py-primary, hello-py-canary), canary.yaml is new.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - deployment.yaml
+  - ingressroute.yaml
+  - canary.yaml

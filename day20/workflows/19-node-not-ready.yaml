@@ -1,0 +1,72 @@
+# Generated from heyjobs-labs/day20/queries/10-node-not-ready.sql. Platform alert: a node is not Ready or went silent.
+workflow:
+  id: alert-node-not-ready
+  name: "Alert: node not Ready (or not reporting) for 3 minutes"
+  description: "Runbook: heyjobs-labs/day20/runbooks/node-not-ready.md"
+  triggers:
+    - type: manual
+    - type: interval
+      value: 60
+  steps:
+    - name: query
+      provider:
+        type: clickhouse
+        config: "{{ providers.clickhouse-otel }}"
+        with:
+          query: |
+            SELECT countIf(latest != 1 OR last_seen < now() - INTERVAL 3 MINUTE) AS nodes_not_ready,
+                   arrayStringConcat(groupArrayIf(concat(node, ' ready=', toString(latest), ' last_seen=', toString(last_seen)),
+                                                  latest != 1 OR last_seen < now() - INTERVAL 3 MINUTE), ', ') AS detail,
+                   count() AS nodes_known
+            FROM (
+              SELECT ResourceAttributes['k8s.node.name'] AS node,
+                     argMax(Value, TimeUnix) AS latest,
+                     max(TimeUnix) AS last_seen
+              FROM otel.otel_metrics_gauge
+              WHERE MetricName = 'k8s.node.condition_ready'
+                AND TimeUnix > now() - INTERVAL 1 HOUR
+                AND ResourceAttributes['k8s.cluster.name'] = 'ai-ops-training'
+              GROUP BY node
+            );
+          single_row: "True"
+  actions:
+    - name: fire
+      if: "{{ steps.query.results.nodes_not_ready }} > 0"
+      provider:
+        type: keep
+        with:
+          override_source_with: clickhouse
+          fingerprint_fields:
+            - name
+            - service
+          alert:
+            name: "Node not Ready in ai-ops-training"
+            status: firing
+            severity: critical
+            service: platform
+            description: 'Nodes not Ready or silent for 3+ minutes: {{ steps.query.results.detail }}'
+            labels:
+              service: platform
+              cluster: ai-ops-training
+              team: platform
+              runbook: https://github.com/railflow/aiops-training/blob/main/heyjobs-labs/day20/runbooks/node-not-ready.md
+    - name: resolve
+      if: "{{ steps.query.results.nodes_not_ready }} == 0"
+      provider:
+        type: keep
+        with:
+          override_source_with: clickhouse
+          fingerprint_fields:
+            - name
+            - service
+          alert:
+            name: "Node not Ready in ai-ops-training"
+            status: resolved
+            severity: critical
+            service: platform
+            description: 'All {{ steps.query.results.nodes_known }} node(s) Ready and reporting.'
+            labels:
+              service: platform
+              cluster: ai-ops-training
+              team: platform
+              runbook: https://github.com/railflow/aiops-training/blob/main/heyjobs-labs/day20/runbooks/node-not-ready.md

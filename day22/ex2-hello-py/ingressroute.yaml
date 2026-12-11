@@ -1,0 +1,10 @@
+# http://hello-py.localhost:8080 -> the plain Service (Exercise 2).
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata: {name: hello-py, namespace: hello}
+spec:
+  entryPoints: [web]
+  routes:
+    - match: Host(`hello-py.localhost`)
+      kind: Rule
+      services: [{name: hello-py, port: 80}]

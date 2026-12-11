@@ -1,5 +1,16 @@
 # Day 3 tutorial: your apps on Kubernetes with kind
 
+## Purpose
+
+Run your three apps on Kubernetes and learn the core objects by breaking them on purpose. Deployments, Pods and volumes are the everyday vocabulary of any team that runs on Kubernetes; reading a failing pod quickly is one of the most useful skills you can have.
+
+**By the end of this day you can:**
+
+- load local images into kind and run them as Deployments
+- read a Deployment manifest line by line
+- scale, watch Kubernetes self-heal, and diagnose the classic failures (CrashLoopBackOff, ImagePullBackOff, Pending)
+- choose between emptyDir, PersistentVolumeClaim and hostPath, and know what survives what
+
 A step-by-step walkthrough you can do from zero on a fresh machine. Every file is explained line by
 line, every command says what it does and what you should see. Homework solutions are in
 [`HOMEWORK-ANSWERS.md`](HOMEWORK-ANSWERS.md).

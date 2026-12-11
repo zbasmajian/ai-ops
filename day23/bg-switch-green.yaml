@@ -1,0 +1,7 @@
+# Blue/green switch as a patch FILE (Windows PowerShell 5.1 strips the quotes from -p '{"spec":...}').
+#   kubectl -n patch-demo patch svc patch-demo-bg --patch-file C:\Workspace\aiops-training\heyjobs-labs\day23\bg-switch-green.yaml
+# A strategic-merge patch: only the selector changes, everything else in the Service stays.
+spec:
+  selector:
+    app: patch-demo-bg
+    color: green

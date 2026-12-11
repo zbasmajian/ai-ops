@@ -1,5 +1,16 @@
 # Day 8 tutorial: image security and the supply chain
 
+## Purpose
+
+Secure the software supply chain: find known vulnerabilities in images, list exactly what is inside them, and prove an image is the one you built. Supply-chain attacks and "are we affected by this CVE?" questions are everyday work for platform and security teams.
+
+**By the end of this day you can:**
+
+- scan images, source folders and Kubernetes YAML with Trivy, and read the report by severity, fixability and ownership
+- fix what's fixable (newer base image, newer dependencies, non-root user)
+- generate SBOMs in CycloneDX and SPDX formats with Syft and query them
+- sign an image by digest, attach the SBOM as an attestation, verify, and see tampering fail
+
 A step-by-step walkthrough you can do from zero. Every file is explained line by line, every
 command says what it does and what you should see. Homework solutions are in
 [`HOMEWORK-ANSWERS.md`](HOMEWORK-ANSWERS.md). My reference notes are in [`LEARNING.md`](LEARNING.md).

@@ -1,8 +1,20 @@
 # Day 10 tutorial: a local platform (Forgejo, a CI runner, and Nexus)
 
+## Purpose
+
+Build a small version of a company's developer platform on your laptop: a Git server with issues and CI (Forgejo), a CI runner that executes the pipelines, and an artifact registry (Nexus). Days 11–13, 22 and later build on this platform, so the parts you need later are marked below.
+
+**By the end of this day you can:**
+
+- run Forgejo on Kubernetes and understand inside vs outside service names
+- register a CI runner and run a first workflow (needed later)
+- follow the issue → branch → pull request loop, and see what happens when no runner is online
+- install Nexus with Docker, Maven and PyPI repositories (needed before Day 11)
+
 A step-by-step walkthrough you can do from zero. Every manifest is explained line by line, every
 command says what it does and what you should see. Homework solutions are in
-[`HOMEWORK-ANSWERS.md`](HOMEWORK-ANSWERS.md). My diagram of the result is in [`platform.md`](platform.md).
+[`HOMEWORK-ANSWERS.md`](HOMEWORK-ANSWERS.md). My diagram of the result is in [`platform.md`](platform.md),
+my reference notes in [`LEARNING.md`](LEARNING.md).
 
 Checked on 2026-12-08 on Windows 10 + Docker Desktop 29.9.3 (8.3 GB for Docker, 4 CPUs),
 kind v0.33.0, Kubernetes v1.37.0, with Traefik from Day 7. Versions that ran:
@@ -268,8 +280,16 @@ Keep `$FJ` and `$FJ_H`: Step 4 uses them again.
 That clone URL doesn't work from your laptop. From the host, use the outside name (git resolves
 `forgejo.localhost` itself):
 
+> ⚠️ **The folder must be its own git repository.** If it sits inside another repo (like
+> `heyjobs-labs`) and has no `.git` of its own, git silently uses the outer repo: the remote, your
+> commits and your pushes all go to the wrong place, and a workflow in a subfolder never runs.
+> Check with `git rev-parse --show-toplevel`: it must print the practice folder itself. If not:
+> `git init -b main` inside it (and keep it out of the outer repo, e.g. a `hello-labs/` line in the
+> outer repo's `.git\info\exclude`).
+
 ```powershell
-cd C:\Workspace\aiops-training\heyjobs-labs\hello-labs     # any git repo; mine had greeter.py + tests/
+cd C:\Workspace\aiops-training\heyjobs-labs\hello-labs     # its own git repo; mine has greeter.py + tests/
+git rev-parse --show-toplevel                              # must print ...\hello-labs itself
 git branch --show-current                                  # must print main (else see the note)
 git remote add forgejo http://forgejo.localhost:8080/labadmin/hello-apps.git
 git push forgejo main                  # Git Credential Manager asks for labadmin + the password
@@ -743,6 +763,8 @@ I did exactly this after capturing the outputs: the cluster is back to `apps` + 
 | `Invoke-RestMethod`: `The remote name could not be resolved: 'forgejo.localhost'` | Windows doesn't resolve `*.localhost` (browsers, curl and git do it themselves) | `http://127.0.0.1:8080/...` with `-Headers @{ Host = 'forgejo.localhost' }` (rule 3) |
 | jq: `hosted/0 is not defined`, or the server says the JSON is invalid | PowerShell 5.1 stripped the `"` inside your argument | `Invoke-RestMethod -Body` for JSON, `Where-Object` instead of jq (rule 4) |
 | `git push`: `Push to create is not enabled for users` + `403` | the repository doesn't exist in Forgejo yet | create it (UI or API, Step 2), push again |
+| `git push forgejo main` says "Everything up-to-date" and no workflow runs | the practice folder isn't its own repo: git used an outer repo | `git rev-parse --show-toplevel`; `git init -b main` in the practice folder (Step 2 note) |
+| Git: `warning: failed to probe 'http://forgejo.localhost:8080/' to detect provider` | Git Credential Manager uses Windows' resolver, which can't resolve `*.localhost` (harmless) | `git config --global credential.http://forgejo.localhost:8080.provider generic` |
 | `git push` rejected, `fetch first` / non-fast-forward | the repo was created **with** "Initialize repository" (a README) | delete and recreate it without, or `git pull forgejo main --allow-unrelated-histories` first |
 | `create secret`: `already exists` | a retry of Step 3 | `kubectl -n platform delete secret runner-token`, then again |
 | `...nexus-repos.ps1 cannot be loaded because running scripts is disabled` | execution policy | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` |

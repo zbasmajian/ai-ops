@@ -1,0 +1,13 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: docker
+    container:
+      image: golang:1.23            # the job runs in a Go image instead of the runner's default node image
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: |
+          go vet ./...
+          go test -cover ./...

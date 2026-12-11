@@ -1,0 +1,71 @@
+# Day 11, Exercise 3: CI for the Go API.
+# Copy to .forgejo/workflows/go-ci.yaml in the hello-apps repo, with the Go app in go-api/ at the repo root
+# (copied from day-07-traefik-ingress/go-api). Same shape as the course's python-ci.yaml:
+# install tools -> vet, test, coverage -> build image -> scan image -> push to Nexus -> collect reports.
+# Still "slow on purpose" (tools are installed on every run): Day 12 and Day 13 fix that.
+name: go-ci
+on:
+  push:
+    paths:
+      - "go-api/**"
+      - ".forgejo/workflows/go-ci.yaml"
+  workflow_dispatch:            # a "Run workflow" button, so you can run it without changing files
+env:
+  REGISTRY: nexus.platform.svc.cluster.local:5000
+  IMAGE: hello-go-api
+  DOCKER_HOST: tcp://127.0.0.1:2375      # the runner pod's Docker-in-Docker sidecar
+  GO_VERSION: "1.23.4"                   # matches "go 1.23" in go.mod and the golang:1.23 build stage
+  TRIVY_VERSION: v0.58.1
+jobs:
+  build:
+    runs-on: docker
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools (Go, docker CLI, jq, trivy)
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq docker.io jq > /dev/null
+          curl -sSfL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" | tar -xz -C /usr/local
+          echo "/usr/local/go/bin" >> "$GITHUB_PATH"
+          # install script pinned to the same tag as the binary (not "main")
+          curl -sSfL "https://raw.githubusercontent.com/aquasecurity/trivy/${TRIVY_VERSION}/contrib/install.sh" \
+            | sh -s -- -b /usr/local/bin "${TRIVY_VERSION}"
+
+      - name: Vet, unit tests and coverage
+        working-directory: go-api
+        run: |
+          go version
+          go vet ./...
+          go test -v -cover -coverprofile=cover.out ./...
+          go tool cover -func=cover.out
+
+      - name: Build image
+        run: docker build -t "$REGISTRY/$IMAGE:${{ github.sha }}" go-api
+
+      - name: Scan the image
+        run: |
+          mkdir -p reports
+          trivy image --severity HIGH,CRITICAL --format json --output reports/trivy-image.json "$REGISTRY/$IMAGE:${{ github.sha }}"
+          jq '[.Results[]?.Vulnerabilities[]?] | length' reports/trivy-image.json
+
+      - name: Push image to Nexus
+        env:
+          NEXUS_USER: ${{ secrets.NEXUS_USER }}
+          NEXUS_PASSWORD: ${{ secrets.NEXUS_PASSWORD }}
+        run: |
+          printf '%s' "$NEXUS_PASSWORD" | docker login "$REGISTRY" -u "$NEXUS_USER" --password-stdin
+          docker push "$REGISTRY/$IMAGE:${{ github.sha }}"
+
+      - name: Collect reports
+        if: always()
+        run: |
+          mkdir -p reports
+          cp go-api/cover.out reports/ || true
+
+      - uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: go-reports
+          path: reports/

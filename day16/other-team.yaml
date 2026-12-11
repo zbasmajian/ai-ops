@@ -1,0 +1,46 @@
+# Homework Exercise 1: a second team, namespace "other", logging in to OpenBao as role "other".
+# Role "other" may only read secret/other-team/* (policy-other-team.hcl).
+# ExternalSecret "steal-hello-db" tries to read hello-app/db: it must FAIL (403 permission denied).
+# ExternalSecret "own-secret" reads the team's own key: it must succeed.
+apiVersion: v1
+kind: Namespace
+metadata: {name: other}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: other, namespace: other}
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata: {name: openbao, namespace: other}
+spec:
+  provider:
+    vault:
+      server: "http://openbao.openbao:8200"
+      path: "secret"
+      version: "v2"
+      auth:
+        kubernetes:
+          mountPath: "kubernetes"
+          role: "other"                    # bound to SA "other" in namespace "other" only
+          serviceAccountRef: {name: other}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata: {name: steal-hello-db, namespace: other}
+spec:
+  refreshInterval: 30s
+  secretStoreRef: {name: openbao, kind: SecretStore}
+  target: {name: stolen-db-credentials, creationPolicy: Owner}
+  data:
+    - {secretKey: password, remoteRef: {key: hello-app/db, property: password}}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata: {name: own-secret, namespace: other}
+spec:
+  refreshInterval: 30s
+  secretStoreRef: {name: openbao, kind: SecretStore}
+  target: {name: other-team-api, creationPolicy: Owner}
+  data:
+    - {secretKey: token, remoteRef: {key: other-team/api, property: token}}

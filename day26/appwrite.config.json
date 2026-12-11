@@ -1,0 +1,72 @@
+{
+  "projectId": "REPLACE_WITH_PROJECT_ID",
+  "endpoint": "http://appwrite.localhost:8080/v1",
+  "functions": [
+    {
+      "$id": "python-hello",
+      "name": "python-hello",
+      "runtime": "python-3.12",
+      "path": "functions/python-hello",
+      "entrypoint": "src/main.py",
+      "commands": "",
+      "execute": ["any"],
+      "timeout": 15,
+      "enabled": true,
+      "logging": true,
+      "ignore": ["tests", "__pycache__", ".pytest_cache"]
+    },
+    {
+      "$id": "node-hello",
+      "name": "node-hello",
+      "runtime": "node-22",
+      "path": "functions/node-hello",
+      "entrypoint": "src/main.js",
+      "commands": "",
+      "execute": ["any"],
+      "timeout": 15,
+      "enabled": true,
+      "logging": true,
+      "ignore": ["main.test.js", "node_modules"]
+    },
+    {
+      "$id": "go-hello",
+      "name": "go-hello",
+      "runtime": "go-1.26",
+      "path": "functions/go-hello",
+      "entrypoint": "main.go",
+      "commands": "",
+      "execute": ["any"],
+      "timeout": 15,
+      "enabled": true,
+      "logging": true,
+      "ignore": ["README.md"]
+    },
+    {
+      "$id": "write-row",
+      "name": "write-row",
+      "runtime": "python-3.12",
+      "path": "functions/write-row",
+      "entrypoint": "src/main.py",
+      "commands": "",
+      "execute": ["any"],
+      "timeout": 15,
+      "enabled": true,
+      "logging": true,
+      "ignore": ["tests", "__pycache__", ".pytest_cache"],
+      "scopes": ["rows.write"]
+    },
+    {
+      "$id": "net-probe",
+      "name": "net-probe",
+      "runtime": "python-3.12",
+      "path": "functions/net-probe",
+      "entrypoint": "src/main.py",
+      "commands": "",
+      "execute": ["any"],
+      "timeout": 15,
+      "enabled": true,
+      "logging": true,
+      "ignore": ["tests", "__pycache__", ".pytest_cache"]
+    }
+  ]
+}

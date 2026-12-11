@@ -1,0 +1,11 @@
+# OPTIONAL: a separate, small 3-node kind cluster for the drain exercises, so draining a node does not
+# take down Forgejo/Traefik on the course cluster (which has ONE node).
+#   kind create cluster --name drain-lab --config C:\Workspace\aiops-training\heyjobs-labs\day23\kind-drain-lab.yaml
+#   kubectl config use-context kind-drain-lab        ... and back: kubectl config use-context kind-ai-ops-training
+#   kind delete cluster --name drain-lab              when done (~1-1.5 GB while it runs)
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker

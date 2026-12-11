@@ -1,0 +1,12 @@
+# The app's OWN Flux Kustomization: a second "apply this folder" object next to "apps".
+# Apply by hand once: kubectl apply -f ex2-hello-py\flux-kustomization.yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata: {name: apps-hello-py, namespace: flux-system}
+spec:
+  interval: 1m
+  sourceRef: {kind: GitRepository, name: hello-config}   # same repo, different folder
+  path: ./apps/hello-py
+  prune: true
+  wait: true            # Ready only when the Deployment is rolled out (uses the probes)
+  timeout: 3m
