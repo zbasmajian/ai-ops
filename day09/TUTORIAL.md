@@ -4,7 +4,10 @@ A step-by-step walkthrough you can do from zero. Every file is explained, every 
 it does and what you should see. Homework solutions are in [`HOMEWORK-ANSWERS.md`](HOMEWORK-ANSWERS.md).
 My reference notes are in [`LEARNING.md`](LEARNING.md).
 
-Checked on 2026-12-08 on Windows 10 + Docker Desktop 29.9.3 + Git Bash. Builds run in containers
+Checked on 2026-12-08 on Windows 10 + Docker Desktop 29.9.3. **All commands are for Windows
+PowerShell 5.1** (the `PS C:\...>` prompt); they were converted from Git Bash and re-tested in
+PowerShell on 2026-12-10. Run them from the repo root (`C:\Workspace\aiops-training`) unless a step
+says `cd` somewhere else. Builds run in containers
 (`maven:3.9-eclipse-temurin-21`, `python:3.12-slim`, `golang:1.23`), so you don't need a local
 JDK, Maven, Python or Go. The Maven coverage, pytest and go test outputs below were captured today;
 the lifecycle, dependency and Gradle outputs are from my first pass. Timings will differ.
@@ -48,19 +51,29 @@ Two ways to run the builds:
 
 The container pattern, used throughout:
 
-```bash
-export MSYS_NO_PATHCONV=1            # Git Bash: don't rewrite /src into C:/Program Files/Git/src
-docker run --rm -v "$PWD:/src" -v maven-repo:/root/.m2 -w /src maven:3.9-eclipse-temurin-21 mvn -B test
+```powershell
+docker run --rm -v "${PWD}:/src" -v maven-repo:/root/.m2 -w /src maven:3.9-eclipse-temurin-21 mvn -B test
 ```
 
 | Piece | Meaning |
 |---|---|
-| `-v "$PWD:/src" -w /src` | mount the project, work inside it; output (`target/`) lands in your folder |
+| `-v "${PWD}:/src" -w /src` | mount the current folder at `/src` in the container and work there; output (`target/`) lands in your folder |
 | `-v maven-repo:/root/.m2` | a **named volume** for Maven's download cache, so dependencies are downloaded once, not every run |
 | `--rm` | delete the container afterwards |
 
-Work on a **copy** (`cp -r day-04-data-services-and-appwrite/java-app ~/heyjob-labs/day09/java-app`)
-so the course folder stays clean.
+> **PowerShell detail: `${PWD}`, not `$PWD`.** `$PWD` is the current folder (e.g.
+> `C:\Workspace\aiops-training\...`), and Docker Desktop accepts Windows paths like that. But in
+> `"$PWD:/src"` PowerShell reads `$PWD:` as part of the variable name and fails with *"Variable
+> reference is not valid"*. The braces in `${PWD}` mark where the name ends.
+
+Work on a **copy** so the course folder stays clean:
+
+```powershell
+Copy-Item -Recurse day-04-data-services-and-appwrite\java-app $env:TEMP\java-app
+```
+
+(`Copy-Item -Recurse` = `cp -r`; `$env:TEMP` is your Windows temp folder, e.g.
+`C:\Users\<you>\AppData\Local\Temp`.)
 
 ---
 
@@ -98,12 +111,19 @@ pass/fail without reading logs.
 
 ## Step 1. The Maven project
 
-```bash
-cd day-04-data-services-and-appwrite/java-app
-ls -R src | head -20
-#  src/main/java/com/example:   Api.java  Greeter.java  HelloDb.java
-#  src/test/java/com/example:   ApiHelpersTest.java  GreeterTest.java
+```powershell
+cd day-04-data-services-and-appwrite\java-app
+Get-ChildItem src -Recurse -Name
+#  main\java\com\example\Api.java
+#  main\java\com\example\Greeter.java
+#  main\java\com\example\HelloDb.java
+#  test\java\com\example\ApiHelpersTest.java
+#  test\java\com\example\GreeterTest.java
+#  (plus a line for each folder)
 ```
+
+`Get-ChildItem` (alias `ls`/`dir`) lists files; `-Recurse` goes into subfolders; `-Name` prints
+just the relative paths.
 
 Maven's **convention over configuration**: sources in `src/main/java`, tests in `src/test/java`,
 output in `target/`. Follow the layout and the POM stays short.
@@ -151,13 +171,21 @@ Asking for a phase runs **every phase up to it**. `mvn package` = compile + test
 **Plugins** attach **goals** to phases (surefire's `test` goal to the `test` phase, shade's `shade`
 goal to `package`...). That binding decides what happens when.
 
-```bash
-M() { docker run --rm -v "$PWD:/src" -v maven-repo:/root/.m2 -w /src maven:3.9-eclipse-temurin-21 mvn -B -q "$@"; }
+```powershell
+function M { docker run --rm -v "${PWD}:/src" -v maven-repo:/root/.m2 -w /src maven:3.9-eclipse-temurin-21 mvn -B -q @args }
 M clean
-M compile && find target -type f | wc -l
-M test    && find target -type f | wc -l
-M package && find target -type f | wc -l
+M compile; if ($?) { (Get-ChildItem target -Recurse -File).Count }
+M test;    if ($?) { (Get-ChildItem target -Recurse -File).Count }
+M package; if ($?) { (Get-ChildItem target -Recurse -File).Count }
 ```
+
+| Piece | Meaning |
+|---|---|
+| `function M { ... }` | a shortcut: typing `M test` runs the whole `docker run ... mvn` line. It lasts until you close the window, so paste it again in a new one |
+| `@args` | "whatever came after `M`" (`test`, `clean test`, ...), passed on to `mvn` |
+| `-B -q` | Maven batch mode (no colours/progress bars), quiet (only warnings and errors) |
+| `; if ($?) { ... }` | run the count only if the build succeeded. (Windows PowerShell 5.1 has no `&&`; that's PowerShell 7) |
+| `(Get-ChildItem target -Recurse -File).Count` | count the files under `target/` (Git Bash: `find target -type f \| wc -l`) |
 
 What each phase added under `target/` (my `lifecycle.md`):
 
@@ -173,7 +201,7 @@ can produce leftovers that a clean build wouldn't.
 
 ## Step 3. Dependencies
 
-```bash
+```powershell
 M dependency:tree
 #  com.example:hello-java-app:jar:1.0.0
 #  +- org.postgresql:postgresql:jar:42.7.4:compile
@@ -188,13 +216,19 @@ M dependency:tree
 
 Every download lands in the **local repository**, at a path built from the coordinates:
 
-```bash
-ls ~/.m2/repository/org/checkerframework/checker-qual/3.42.0/
+```powershell
+Get-ChildItem $HOME\.m2\repository\org\checkerframework\checker-qual\3.42.0 -Name
 #  checker-qual-3.42.0.jar  checker-qual-3.42.0.pom  *.sha1  _remote.repositories
 ```
 
-(With the container, the cache is in the `maven-repo` volume:
-`docker run --rm -v maven-repo:/m alpine ls /m/repository/org/checkerframework/checker-qual`.)
+That's where a **local** Maven keeps it (`$HOME` = `C:\Users\<you>`). With the container, the
+cache is in the `maven-repo` volume instead, so look inside it with a throwaway container:
+
+```powershell
+docker run --rm -v maven-repo:/m alpine ls /m/repository/org/checkerframework/checker-qual
+```
+
+(This one runs `ls` *inside* a Linux container, so it's the same in any shell.)
 
 | Scope | On the compile classpath | In tests | In the packaged jar |
 |---|---|---|---|
@@ -220,28 +254,40 @@ class GreeterTest {
 }
 ```
 
-```bash
+```powershell
 M clean test
 #  Tests run: 9, Failures: 0, Errors: 0, Skipped: 0
-ls target/surefire-reports/        # TEST-com.example.GreeterTest.xml  ... (JUnit XML)
-ls target/site/jacoco/             # index.html  jacoco.xml  jacoco.csv
+Get-ChildItem target\surefire-reports -Name     # TEST-com.example.GreeterTest.xml  ... (JUnit XML)
+Get-ChildItem target\site\jacoco -Name          # index.html  jacoco.xml  jacoco.csv
 ```
 
 Read coverage per class from the CSV:
 
-```bash
-python - target/site/jacoco/jacoco.csv <<'EOF'
+```powershell
+@'
 import csv, sys
 for r in csv.DictReader(open(sys.argv[1])):
     m, c = int(r['INSTRUCTION_MISSED']), int(r['INSTRUCTION_COVERED'])
     print(f"{r['CLASS']:10} {100*c/(m+c):5.1f}%")
-EOF
+'@ | python - target\site\jacoco\jacoco.csv
 #  Greeter    100.0%
 #  Api          6.3%
 #  HelloDb      8.2%            → total 9.5%
 ```
 
-Open `target/site/jacoco/index.html` in a browser: green/red per line.
+| Piece | Meaning |
+|---|---|
+| `@' ... '@` | a PowerShell **here-string**: several lines of text, taken literally. The closing `'@` must be at the very start of its line (no spaces before it) |
+| `\| python - FILE` | send that text to Python as the script (`-` = "read the script from the pipe"), with the CSV path as `sys.argv[1]` |
+| the script | for each row (class) of `jacoco.csv`: covered ÷ (covered + missed) instructions, as a percentage |
+
+(Git Bash used `python - FILE <<'EOF' ... EOF` for the same thing. PowerShell has no `<<`.)
+
+Open the HTML report in your browser: green/red per line.
+
+```powershell
+Start-Process target\site\jacoco\index.html      # opens it in the default browser
+```
 
 ## Step 5. Making untestable code testable
 
@@ -294,18 +340,27 @@ void rootGreetsAndReportsPod() throws Exception {
 ```
 
 Both files: [`ex3/Api.java`](ex3/Api.java) and [`ex3/ApiServerTest.java`](ex3/ApiServerTest.java).
-Run on a copy:
+Run on a copy. Start from the repo root (`C:\Workspace\aiops-training`):
 
-```bash
-cp -r day-04-data-services-and-appwrite/java-app /tmp/java-app && cd /tmp/java-app
-cp ~/heyjob-labs/day09/ex3/Api.java src/main/java/com/example/
-cp ~/heyjob-labs/day09/ex3/ApiServerTest.java src/test/java/com/example/
-M clean test       # then the CSV script from Step 4
+```powershell
+$repo = $PWD.Path                                       # remember the repo root before leaving it
+Copy-Item -Recurse day-04-data-services-and-appwrite\java-app $env:TEMP\java-app-ex3
+cd $env:TEMP\java-app-ex3
+Copy-Item $repo\heyjobs-labs\day09\ex3\Api.java           src\main\java\com\example\
+Copy-Item $repo\heyjobs-labs\day09\ex3\ApiServerTest.java src\test\java\com\example\
+M clean test       # then the CSV script from Step 4 (M is the function from Step 2)
 #  Greeter    100.0%
 #  Api         59.8%        (was 6.3%)
 #  HelloDb      8.2%
 #  TOTAL       51.0%  (255/500 instructions)
 ```
+
+- `$repo = $PWD.Path` saves the current folder in a variable, so after `cd` into the temp copy
+  you can still reach the `ex3` files as `$repo\heyjobs-labs\...`.
+- The `ApiServerTest` output includes lines like `GET /readyz from 127.0.0.1 -> 200`: that's the
+  real server answering the tests on its random port.
+- If `$env:TEMP\java-app-ex3` already exists from an earlier try, remove it first:
+  `Remove-Item -Recurse -Force $env:TEMP\java-app-ex3`.
 
 `HelloDb` stays low on purpose: it's almost all JDBC calls. Testing it needs a real database
 (Testcontainers) or another seam (pass in a `Connection`). The lesson: **keep logic out of I/O
@@ -342,18 +397,25 @@ jacocoTestReport { reports { xml.required = true; html.required = true } }
 
 Mount the **repo root**: the `sourceSets` go two folders up, to `day-04-...`:
 
-```bash
-cd ~/aiops-training
-docker run --rm -v "$PWD:/work" -v gradle-cache:/home/gradle/.gradle \
-  -w /work/day-09-build-tools-and-tests/gradle-demo gradle:8.10-jdk21 \
+```powershell
+cd C:\Workspace\aiops-training
+docker run --rm -v "${PWD}:/work" -v gradle-cache:/home/gradle/.gradle `
+  -w /work/day-09-build-tools-and-tests/gradle-demo gradle:8.10-jdk21 `
   gradle --no-daemon test jacocoTestReport
 #  > Task :compileJava
 #  > Task :test
 #  > Task :jacocoTestReport
 #  BUILD SUCCESSFUL in 2m 12s
-ls day-09-build-tools-and-tests/gradle-demo/build/test-results/test     # TEST-*.xml
-ls day-09-build-tools-and-tests/gradle-demo/build/reports/jacoco/test   # jacocoTestReport.xml, html/
+Get-ChildItem day-09-build-tools-and-tests\gradle-demo\build\test-results\test -Name     # TEST-*.xml
+Get-ChildItem day-09-build-tools-and-tests\gradle-demo\build\reports\jacoco\test -Name   # jacocoTestReport.xml, html
 ```
+
+> **Line continuation:** PowerShell continues a line with a **backtick** `` ` `` at the end
+> (Git Bash uses `\`). The backtick must be the very last character: a space after it breaks the
+> command. Or put the whole `docker run` on one line.
+>
+> Paths *inside* the container (`/work/day-09-...`) stay Linux-style with `/`; only paths on your
+> machine use `\` (forward slashes also work in PowerShell).
 
 > The lesson's command mounts only `day-09-build-tools-and-tests/` (`-v "$PWD/..":/work`). Then
 > `../../day-04-...` points outside the container's files, Gradle finds no sources, and reports
@@ -370,15 +432,28 @@ ls day-09-build-tools-and-tests/gradle-demo/build/reports/jacoco/test   # jacoco
 
 ## Step 7. Python
 
-```bash
-cd day-02-docker-basics/python-hello
+```powershell
+cd day-02-docker-basics\python-hello
 python -m venv .venv
-source .venv/Scripts/activate              # macOS/Linux: source .venv/bin/activate
+.\.venv\Scripts\Activate.ps1               # prompt now starts with (.venv)
 pip install -r requirements-dev.txt        # = requirements.txt + pytest + pytest-cov
 pytest --cov=. --cov-report=term-missing --cov-report=xml --cov-report=html --junitxml=junit.xml
 ```
 
-(Or with no local Python: `docker run --rm -v "$PWD:/src" -w /src python:3.12-slim sh -c "pip install -q -r requirements-dev.txt; pytest ..."`.)
+| Line | What it does |
+|---|---|
+| `python -m venv .venv` | create a **virtual environment**: a private Python + package folder for this project, in `.venv\` |
+| `.\.venv\Scripts\Activate.ps1` | switch this window to that environment, so `pip` and `pytest` use it. (Git Bash: `source .venv/Scripts/activate`.) `deactivate` switches back |
+| `pip install -r requirements-dev.txt` | install the app's packages plus the test tools into `.venv` |
+| `pytest ...` | run the tests and write the reports (flags below) |
+
+> If activating fails with *"running scripts is disabled on this system"*, allow local scripts
+> once for your user, then retry:
+> `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
+
+(Or with no local Python:
+`docker run --rm -v "${PWD}:/src" -w /src python:3.12-slim sh -c "pip install -q -r requirements-dev.txt && pytest --cov=. --cov-report=term-missing --junitxml=junit.xml"`.
+The `&&` here is fine: it's inside `sh -c "..."`, so Linux's shell runs it, not PowerShell.)
 
 | Flag | Writes |
 |---|---|
@@ -410,9 +485,9 @@ the total; `--cov=. --cov-config` with `omit = tests/*` gives an honest number f
 
 ## Step 8. Go
 
-```bash
-cd day-07-traefik-ingress/go-api
-docker run --rm -v "$PWD":/src -w /src golang:1.23 sh -c "go test -v -cover -coverprofile=cover.out ./... && go tool cover -func=cover.out"
+```powershell
+cd day-07-traefik-ingress\go-api
+docker run --rm -v "${PWD}:/src" -w /src golang:1.23 sh -c "go test -v -cover -coverprofile=cover.out ./... && go tool cover -func=cover.out"
 #  === RUN   TestHealthz
 #  --- PASS: TestHealthz (0.00s)
 #  ... TestReadyz, TestVersion, TestEnvFallback
@@ -429,7 +504,14 @@ handler without a socket. The Go app was **written with the seam from the start*
 (`newHandler()` returns the router, `main()` only listens), so it's 100% where it matters without
 any refactoring. Compare with Step 5.
 
-`go tool cover -html=cover.out` opens a coloured source view.
+`go tool cover -html=cover.out` opens a coloured source view. That needs Go installed locally
+(a container can't open your browser). With the container only, write the HTML to a file and
+open it:
+
+```powershell
+docker run --rm -v "${PWD}:/src" -w /src golang:1.23 sh -c "go test -coverprofile=cover.out ./... && go tool cover -html=cover.out -o cover.html"
+Start-Process cover.html
+```
 
 ## Step 9. The reports
 
@@ -448,10 +530,19 @@ Go is the odd one out (use `gotestsum --junitfile` for JUnit XML). Day 11+ wires
 
 # Part D: Clean up
 
-```bash
-rm -rf target build .venv htmlcov .coverage coverage.xml junit.xml cover.out   # in each copy
+```powershell
+# in each folder you built in (the copies, python-hello, go-api, gradle-demo):
+Remove-Item -Recurse -Force target, build, .venv, htmlcov, .coverage, coverage.xml, junit.xml, cover.out, cover.html -ErrorAction SilentlyContinue
+
+# the temp copies from Part A and Step 5:
+Remove-Item -Recurse -Force $env:TEMP\java-app, $env:TEMP\java-app-ex3 -ErrorAction SilentlyContinue
+
 docker volume rm maven-repo gradle-cache     # only if you want the download caches gone
 ```
+
+`Remove-Item -Recurse -Force` = `rm -rf`. `-ErrorAction SilentlyContinue` skips the names that
+don't exist in that folder instead of printing a red error for each. Run `deactivate` first if
+the `.venv` is still active.
 
 All of these are generated: they belong in `.gitignore`, never in git (except copies you
 deliberately keep as evidence, like `reports/`).
@@ -464,35 +555,46 @@ deliberately keep as evidence, like `reports/`).
 |---|---|---|
 | `mvn`: plugin requires Maven version 3.6.3 | old local Maven (3.3.9 here) | upgrade, or use the `maven:3.9-...` container |
 | Every container build re-downloads the internet | no cache volume | `-v maven-repo:/root/.m2` / `-v gradle-cache:/home/gradle/.gradle` |
-| Docker: `/src` becomes `C:/Program Files/Git/src` | Git Bash path conversion | `export MSYS_NO_PATHCONV=1` |
+| `Variable reference is not valid. ':' was not followed by a valid variable name character` | `"$PWD:/src"` in PowerShell | write `"${PWD}:/src"` |
+| `The token '&&' is not a valid statement separator` | `&&` doesn't exist in Windows PowerShell 5.1 | `A; if ($?) { B }` (inside `sh -c "..."` `&&` is fine) |
+| `The term 'M' is not recognized` | the `function M` from Step 2 isn't defined in this window | paste the `function M { ... }` line again |
+| Docker: `/src` becomes `C:/Program Files/Git/src` | Git Bash path conversion (only if you use Git Bash) | `export MSYS_NO_PATHCONV=1` |
 | Gradle: `NO-SOURCE`, no test results | only `day-09` mounted; sources are in `day-04` | mount the repo root (Step 6) |
 | Gradle very slow | `--no-daemon` in a fresh container: new JVM, no build cache | expected for one-off runs; CI keeps a cache |
 | `ApiServerTest`: `cannot find symbol buildServer` | the test without the `Api` refactor | copy `ex3/Api.java` too |
 | `Address already in use` in a server test | a fixed port | `buildServer(0)` |
 | `jacoco.exec` exists but no `jacoco.xml` | report goal not run | here it's bound to `test`; elsewhere `mvn jacoco:report` |
-| pytest: `ModuleNotFoundError: flask` | venv not activated, or deps not installed | `source .venv/Scripts/activate`; `pip install -r requirements-dev.txt` |
-| PowerShell `Activate.ps1` blocked | execution policy | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or use Git Bash |
+| pytest: `ModuleNotFoundError: flask` | venv not activated, or deps not installed | `.\.venv\Scripts\Activate.ps1`; `pip install -r requirements-dev.txt` |
+| `Activate.ps1 cannot be loaded because running scripts is disabled` | execution policy | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` |
 
 ---
 
 # Part F: Cheat sheet
 
-```bash
+```powershell
 # Maven (container)
-M() { docker run --rm -v "$PWD:/src" -v maven-repo:/root/.m2 -w /src maven:3.9-eclipse-temurin-21 mvn -B "$@"; }
+function M { docker run --rm -v "${PWD}:/src" -v maven-repo:/root/.m2 -w /src maven:3.9-eclipse-temurin-21 mvn -B @args }
 M clean verify                 # the CI build
-M test -Dtest=GreeterTest      # one test class
+M test '-Dtest=GreeterTest'    # one test class (quote -D... options in PowerShell)
 M dependency:tree
-# reports: target/surefire-reports/TEST-*.xml, target/site/jacoco/jacoco.xml
+# reports: target\surefire-reports\TEST-*.xml, target\site\jacoco\jacoco.xml
 
-# Gradle
-gradle test jacocoTestReport   # build/test-results/test/, build/reports/jacoco/test/
+# Gradle (container, from the repo root)
+docker run --rm -v "${PWD}:/work" -v gradle-cache:/home/gradle/.gradle -w /work/day-09-build-tools-and-tests/gradle-demo gradle:8.10-jdk21 gradle --no-daemon test jacocoTestReport
+# reports: build\test-results\test\, build\reports\jacoco\test\
 
-# Python
+# Python (local venv)
+python -m venv .venv; .\.venv\Scripts\Activate.ps1; pip install -r requirements-dev.txt
 pytest --cov=. --cov-report=term-missing --cov-report=xml --junitxml=junit.xml
 
-# Go
-go test -v -cover -coverprofile=cover.out ./...
-go tool cover -func=cover.out      # per function
-go tool cover -html=cover.out      # in the browser
+# Go (container)
+docker run --rm -v "${PWD}:/src" -w /src golang:1.23 sh -c "go test -v -cover -coverprofile=cover.out ./... && go tool cover -func=cover.out"
+
+# PowerShell ↔ Git Bash
+#   ${PWD}  ↔ $PWD            A; if ($?) { B }  ↔ A && B        line end `  ↔ \
+#   Copy-Item -Recurse ↔ cp -r    Remove-Item -Recurse -Force ↔ rm -rf
+#   (Get-ChildItem DIR -Recurse -File).Count ↔ find DIR -type f | wc -l
 ```
+
+> Why quote `'-Dtest=GreeterTest'`: Windows PowerShell can split unquoted `-Dname=value`
+> arguments at a `.` (e.g. `-Dmaven.test.skip=true`). Quoting any `-D...` option avoids it.
