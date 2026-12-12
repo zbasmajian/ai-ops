@@ -1,0 +1,30 @@
+# Homework Exercise 1: watch a rolling update with 4 replicas.
+# Not managed by Flux: a scratch namespace you apply by hand and delete afterwards.
+#   kubectl apply -f C:\Workspace\aiops-training\heyjobs-labs\day22\ex1-rolling.yaml
+# Variant A (as written): maxSurge 50%, maxUnavailable 0  -> up to 6 pods, never fewer than 4 ready.
+# Variant B: change the two numbers to maxSurge: 0, maxUnavailable: 1 -> never more than 4 pods, at least 3 ready.
+apiVersion: v1
+kind: Namespace
+metadata: {name: rolling-lab}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, namespace: rolling-lab}
+spec:
+  replicas: 4
+  minReadySeconds: 10            # a new pod counts as "available" only after 10 s Ready: slows the rollout so you can watch it
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 50%              # 50% of 4 = 2 extra pods (percentages for maxSurge round UP)
+      maxUnavailable: 0          # never go below 4 available (percentages for maxUnavailable round DOWN)
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      containers:
+        - name: podinfod
+          image: ghcr.io/stefanprodan/podinfo:6.7.1
+          ports: [{containerPort: 9898}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9898}, periodSeconds: 2}
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}

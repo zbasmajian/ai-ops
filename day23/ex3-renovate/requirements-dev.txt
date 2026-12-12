@@ -1,0 +1,2 @@
+# Test-only tools: never installed in the image (the Dockerfile copies requirements.txt only).
+pytest==8.3.3

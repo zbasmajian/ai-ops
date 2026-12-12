@@ -1,5 +1,16 @@
 # Day 6 tutorial: Services, DNS and NetworkPolicy
 
+## Purpose
+
+Understand how pods find and talk to each other (Services and DNS), and how to restrict that with NetworkPolicy. By default every pod can reach every other pod; a "default deny" network is a basic security control that auditors and security teams expect.
+
+**By the end of this day you can:**
+
+- use Service names and cluster DNS, and read endpoints
+- create a cluster whose network plugin (Calico) enforces NetworkPolicy
+- apply default deny, then allow exactly the paths you need, including egress
+- prove what is and isn't allowed with traffic tests and tcpdump
+
 A step-by-step walkthrough you can do from zero. Every file is explained line by line, every
 command says what it does and what you should see. Homework solutions are in
 [`HOMEWORK-ANSWERS.md`](HOMEWORK-ANSWERS.md). My reference notes are in [`LEARNING.md`](LEARNING.md).

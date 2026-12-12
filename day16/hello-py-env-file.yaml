@@ -1,0 +1,29 @@
+# Homework Exercise 4, my choice: switch hello-py-env from an environment variable to a mounted file.
+# Same Deployment name, so "kubectl apply -f" replaces the env-var version in place.
+# The app reads PGPASSWORD_FILE on EVERY new database connection (api.py, _connect()), and the
+# kubelet updates a mounted Secret file in place, so a rotated password is picked up with no restart.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: hello-py-env, namespace: apps, labels: {app: hello-py-env}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: hello-py-env}}
+  template:
+    metadata: {labels: {app: hello-py-env}}
+    spec:
+      serviceAccountName: hello-app
+      containers:
+        - name: hello-py
+          image: hello-py-app:1.2
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: PGHOST, value: postgres.data}
+            - {name: PGDATABASE, value: app}
+            - {name: PGUSER, value: app}
+            - {name: PGPASSWORD_FILE, value: /etc/db/password}   # was: PGPASSWORD from secretKeyRef
+          ports: [{containerPort: 8080}]
+          volumeMounts:
+            - {name: db, mountPath: /etc/db, readOnly: true}      # no subPath: subPath mounts never update
+      volumes:
+        - name: db
+          secret: {secretName: db-credentials}

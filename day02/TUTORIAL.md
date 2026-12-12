@@ -1,5 +1,16 @@
 # Day 2 tutorial: Docker basics, from `docker run` to your own registry
 
+## Purpose
+
+Learn containers properly: run images, write your own Dockerfiles for Python, Java and Go, and make them small and fast to rebuild. Containers are how almost every company ships software today, and image size and build speed directly affect CI time, cost and security.
+
+**By the end of this day you can:**
+
+- run and manage the container lifecycle (run, stop, logs, exec, rm)
+- write a Dockerfile, and a multi-stage one that keeps build tools out of the final image
+- shrink images (jlink for Java, `scratch` for Go) and read layers with `docker history`
+- use the build cache on purpose, and push to a local registry and Docker Hub
+
 A step-by-step walkthrough you can do from zero. Every file is explained line by line, every
 command says what it does and what you should see. Homework solutions are in
 [`HOMEWORK-ANSWERS.md`](HOMEWORK-ANSWERS.md).

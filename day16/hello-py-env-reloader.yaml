@@ -1,0 +1,32 @@
+# Homework Exercise 4, the other option: keep the environment variable, and let the Reloader
+# controller (github.com/stakater/Reloader) roll the Deployment whenever db-credentials changes.
+# Needs Reloader installed first, e.g.:
+#   helm upgrade --install reloader reloader --repo https://stakater.github.io/stakater-charts -n reloader --create-namespace
+# Only the metadata differs from the course's hello-py-env-secret.yaml; apply that file, then:
+#   kubectl -n apps annotate deploy/hello-py-env secret.reloader.stakater.com/reload=db-credentials --overwrite
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hello-py-env
+  namespace: apps
+  labels: {app: hello-py-env}
+  annotations:
+    secret.reloader.stakater.com/reload: "db-credentials"   # restart (rolling) when THIS Secret changes
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: hello-py-env}}
+  template:
+    metadata: {labels: {app: hello-py-env}}
+    spec:
+      serviceAccountName: hello-app
+      containers:
+        - name: hello-py
+          image: hello-py-app:1.2
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: PGHOST, value: postgres.data}
+            - {name: PGDATABASE, value: app}
+            - {name: PGUSER, value: app}
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: db-credentials, key: password}}
+          ports: [{containerPort: 8080}]

@@ -1,0 +1,19 @@
+# Homework Day 24 Ex4: pods in "hardened" may resolve names (DNS to kube-dns, UDP+TCP 53) and NOTHING
+# else outbound. Add it next to the course's default-deny-all + allow-from-traefik.
+#   kubectl apply -f C:\Workspace\aiops-training\heyjobs-labs\day24\ex4-networkpolicy-dns.yaml
+# Enforced only by a CNI that implements NetworkPolicy (Calico, Day 6). kindnet on my cluster: check with the test in HOMEWORK-ANSWERS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-dns-egress, namespace: hardened}
+spec:
+  podSelector: {}                      # every pod in the namespace
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}   # the namespace...
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}                          # ...AND the CoreDNS pods in it (same list item = AND)
+      ports:
+        - {protocol: UDP, port: 53}    # normal DNS queries
+        - {protocol: TCP, port: 53}    # large answers / retries over TCP

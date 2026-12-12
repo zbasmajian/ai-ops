@@ -1,0 +1,65 @@
+# Generated from heyjobs-labs/day20/queries/09-error-logs-5m.sql. Same fire/resolve pattern as the course's 10-17.
+workflow:
+  id: alert-backend-error-logs
+  name: "Alert: more than 10 error log lines from shop-backend in 5 minutes"
+  description: "Runbook: heyjobs-labs/day20/runbooks/backend-error-logs.md"
+  triggers:
+    - type: manual
+    - type: interval
+      value: 60
+  steps:
+    - name: query
+      provider:
+        type: clickhouse
+        config: "{{ providers.clickhouse-otel }}"
+        with:
+          query: |
+            SELECT 'shop-backend' AS service,
+                   count() AS error_lines,
+                   substring(any(Body), 1, 120) AS example
+            FROM otel.otel_logs
+            WHERE Timestamp > now() - INTERVAL 5 MINUTE
+              AND ServiceName = 'shop-backend'
+              AND SeverityText IN ('ERROR', 'Error', 'error', 'FATAL', 'Fatal', 'fatal');
+          single_row: "True"
+  actions:
+    - name: fire
+      if: "{{ steps.query.results.error_lines }} > 10"
+      provider:
+        type: keep
+        with:
+          override_source_with: clickhouse
+          fingerprint_fields:
+            - name
+            - service
+          alert:
+            name: "Error logs from shop-backend"
+            status: firing
+            severity: warning
+            service: shop-backend
+            description: '{{ steps.query.results.error_lines }} error log lines from shop-backend in 5 minutes (threshold 10). Example: {{ steps.query.results.example }}'
+            labels:
+              service: shop-backend
+              cluster: ai-ops-training
+              team: shop
+              runbook: https://github.com/railflow/aiops-training/blob/main/heyjobs-labs/day20/runbooks/backend-error-logs.md
+    - name: resolve
+      if: "{{ steps.query.results.error_lines }} <= 10"
+      provider:
+        type: keep
+        with:
+          override_source_with: clickhouse
+          fingerprint_fields:
+            - name
+            - service
+          alert:
+            name: "Error logs from shop-backend"
+            status: resolved
+            severity: warning
+            service: shop-backend
+            description: 'Error log volume from shop-backend is back at or below 10 lines per 5 minutes.'
+            labels:
+              service: shop-backend
+              cluster: ai-ops-training
+              team: shop
+              runbook: https://github.com/railflow/aiops-training/blob/main/heyjobs-labs/day20/runbooks/backend-error-logs.md

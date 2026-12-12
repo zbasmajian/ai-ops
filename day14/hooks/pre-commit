@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Day 14: the course's pre-commit hook, adapted for Windows + Docker Desktop.
+# Git for Windows runs hooks with its own bundled bash, even when you type `git commit` in PowerShell.
+# Order: a local gitleaks if there is one, else the gitleaks container, else REFUSE the commit
+# (the course version lets the commit through when gitleaks is missing).
+# Install (PowerShell, from the repo you want to protect):
+#   $h = (Get-Content -Raw C:\Workspace\aiops-training\heyjobs-labs\day14\hooks\pre-commit) -replace "`r`n", "`n"
+#   [IO.File]::WriteAllText("$PWD\.git\hooks\pre-commit", $h)
+# Bypass (then CI must catch it): git commit --no-verify
+set -euo pipefail
+
+if command -v gitleaks >/dev/null 2>&1; then
+  exec gitleaks git --pre-commit --staged --redact --no-banner --verbose
+fi
+
+if command -v docker >/dev/null 2>&1; then
+  # pwd -W prints C:/Workspace/... in Git for Windows' bash; MSYS_NO_PATHCONV stops it rewriting /repo.
+  repo="$(pwd -W 2>/dev/null || pwd)"
+  export MSYS_NO_PATHCONV=1
+  exec docker run --rm -v "$repo:/repo" -w /repo zricethezav/gitleaks:v8.21.2 \
+    git --pre-commit --staged --redact --no-banner --verbose
+fi
+
+echo "pre-commit: neither gitleaks nor docker is available; refusing to commit unscanned (bypass: git commit --no-verify)" >&2
+exit 1

@@ -1,0 +1,72 @@
+# Homework Day 24 Ex6: rebuild weekly on a FRESH base, scan, and fail LOUDLY when something NEW shows up.
+# Goes to .forgejo/workflows/weekly-rebuild.yaml in the app's repo (here: a repo holding patching/app as app/).
+# Runs on the Day 10 runner (label "docker" = a node:20-bookworm job container, network: host,
+# Docker-in-Docker sidecar on tcp://127.0.0.1:2375). NOT RUN: check every version pin before relying on it.
+name: weekly-rebuild
+on:
+  schedule:
+    - cron: "0 5 * * 1"          # Mondays 05:00 UTC. Scheduled runs use the DEFAULT branch's copy of this file
+  workflow_dispatch: {}          # plus a "Run workflow" button, for testing
+jobs:
+  rebuild-scan:
+    runs-on: docker
+    env:
+      DOCKER_HOST: tcp://127.0.0.1:2375                  # the runner pod's DinD sidecar
+      IMAGE: patch-demo:weekly
+      DOCKER_CLI_VERSION: "27.5.1"                       # static docker CLI; must talk to docker:27-dind
+      TRIVY_VERSION: "0.58.1"                            # the course pin (tools/versions.env); record what you use
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools (docker CLI, trivy)
+        run: |
+          set -eu
+          curl -fsSL "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz" | tar xz -C /tmp
+          install /tmp/docker/docker /usr/local/bin/docker
+          curl -fsSL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin "v${TRIVY_VERSION}"
+          docker version --format 'client {{.Client.Version}} / server {{.Server.Version}}'
+          trivy --version
+
+      - name: Rebuild on a fresh base
+        # --pull: fetch the newest base for the tag (or the pinned digest); --no-cache: re-run pip too,
+        # so fixed versions within the pins' ranges and fresh OS packages land in the image.
+        run: docker build --pull --no-cache -t "$IMAGE" app
+
+      - name: Scan (fixable HIGH/CRITICAL)
+        run: trivy image --severity HIGH,CRITICAL --ignore-unfixed --format json --output scan.json "$IMAGE"
+
+      - name: Compare with the accepted baseline
+        # security/known-findings.txt: one CVE/GHSA ID per line, each one reviewed and accepted
+        # (with a reason and an expiry date in a comment line starting with #).
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, sys
+          scan = json.load(open("scan.json"))
+          found = {}
+          for r in scan.get("Results") or []:
+              for v in r.get("Vulnerabilities") or []:
+                  found[v["VulnerabilityID"]] = f'{v["PkgName"]} {v.get("InstalledVersion","")} -> {v.get("FixedVersion","")} ({v["Severity"]})'
+          base = pathlib.Path("security/known-findings.txt")
+          known = {l.split()[0] for l in base.read_text().splitlines() if l.strip() and not l.startswith("#")} if base.exists() else set()
+          new = sorted(set(found) - known)
+          gone = sorted(known - set(found))
+          pathlib.Path("new.txt").write_text("".join(f"{i}  {found[i]}\n" for i in new))
+          print(f"{len(found)} fixable HIGH/CRITICAL, {len(new)} NEW, {len(gone)} in the baseline no longer found (remove them)")
+          for i in new: print("NEW:", i, found[i])
+          sys.exit(1 if new else 0)
+          PY
+
+      - name: Fail loudly (open an issue)
+        if: failure()
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}               # Forgejo's automatic job token; if it may not create issues, use a repo secret
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, urllib.request
+          body = "Weekly rebuild found NEW fixable HIGH/CRITICAL findings:\n\n```\n" + (pathlib.Path("new.txt").read_text() if pathlib.Path("new.txt").exists() else "(scan step failed; see the run log)") + "```\n\nRun: " + os.environ["GITHUB_SERVER_URL"] + "/" + os.environ["GITHUB_REPOSITORY"] + "/actions/runs/" + os.environ["GITHUB_RUN_NUMBER"]
+          req = urllib.request.Request(
+              os.environ["GITHUB_SERVER_URL"] + "/api/v1/repos/" + os.environ["GITHUB_REPOSITORY"] + "/issues",
+              data=json.dumps({"title": "Weekly scan: new vulnerabilities", "body": body}).encode(),
+              headers={"Content-Type": "application/json", "Authorization": "token " + os.environ["TOKEN"]}, method="POST")
+          print(urllib.request.urlopen(req).status)
+          PY

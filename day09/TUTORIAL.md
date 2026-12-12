@@ -1,5 +1,16 @@
 # Day 9 tutorial: build tools, tests and the reports CI reads
 
+## Purpose
+
+Understand what build tools do and the reports a CI pipeline reads: Maven and Gradle for Java, pytest for Python, `go test` for Go, with unit tests and coverage. Every pipeline in the following days runs these commands and decides pass/fail from these reports.
+
+**By the end of this day you can:**
+
+- follow Maven's lifecycle phase by phase, and see dependencies and the local cache
+- run JUnit tests with JaCoCo coverage, and make untestable code testable (a seam)
+- build the same code with Gradle and compare it with Maven
+- produce JUnit XML and coverage XML from Java, Python and Go, and know which CI tools read them
+
 A step-by-step walkthrough you can do from zero. Every file is explained, every command says what
 it does and what you should see. Homework solutions are in [`HOMEWORK-ANSWERS.md`](HOMEWORK-ANSWERS.md).
 My reference notes are in [`LEARNING.md`](LEARNING.md).

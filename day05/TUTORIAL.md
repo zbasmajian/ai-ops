@@ -1,5 +1,16 @@
 # Day 5 tutorial: Jobs and CronJobs, for work that finishes
 
+## Purpose
+
+Learn the Kubernetes objects for work that finishes: Jobs and CronJobs. Database migrations, batch imports, reports and backups all run this way in a company, and getting retries and schedules wrong causes duplicate work or silent failures.
+
+**By the end of this day you can:**
+
+- run a Job, and control failure with retries and `backoffLimit`
+- run work in parallel with `completions` and `parallelism`
+- run a database migration as a Job and schedule work with a CronJob
+- choose between a Deployment, a Job and a CronJob
+
 A step-by-step walkthrough you can do from zero. Every file is explained line by line, every
 command says what it does and what you should see. Homework solutions are in
 [`HOMEWORK-ANSWERS.md`](HOMEWORK-ANSWERS.md). My reference notes are in [`LEARNING.md`](LEARNING.md).

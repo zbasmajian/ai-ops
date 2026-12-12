@@ -1,0 +1,29 @@
+# Exercise 7 (on paper): move Appwrite's file storage from the built-in SeaweedFS to an external S3 bucket.
+# Chart: oci://ghcr.io/appwrite/charts/appwrite 2.1.0. Keys taken from `helm show values` (the `storage:` block)
+# and the chart's docs/storage.md ("Your own S3 store"). NO credentials in this file: they live in a Secret
+# that is created out of band (sealed secret / External Secrets / OpenBao from Day 16), never in git.
+#
+#   kubectl -n appwrite create secret generic appwrite-s3 `
+#     --from-literal=s3-access-key=<from your secret manager> --from-literal=s3-secret-key=<from your secret manager>
+#   # the executor runs in its own namespace and cannot read Secrets in "appwrite": it needs its own copy,
+#   # with the executor secret too (see compute.executor.existingSecret in values.yaml)
+#
+# Validated with: helm template appwrite <chart> -f values-local.yaml -f values-external-s3.yaml  (2026-12-11)
+storage:
+  device: s3                       # Functions and Sites need s3 (local disk is not enough)
+  s3:
+    mode: external                 # stop running SeaweedFS in the release
+    bucket: acme-appwrite-prod     # created beforehand, versioning + lifecycle rules + encryption on (bucket policy, not chart)
+    accessKeyId:
+      secretName: appwrite-s3      # an existing Secret: takes precedence over `value`
+      secretKey: s3-access-key
+    secretAccessKey:
+      secretName: appwrite-s3
+      secretKey: s3-secret-key
+    external:
+      endpoint: ""                 # empty = AWS S3. For Hetzner/R2/MinIO put the service URL, e.g. https://fsn1.your-objectstorage.com
+      region: eu-central-1         # the bucket's region
+      pathStyle: ""                # empty = let Appwrite infer; "enabled" for a bare service URL that is not AWS
+compute:
+  executor:
+    existingSecret: appwrite-executor-secrets   # in the executor namespace: keys executor-secret, s3-access-key, s3-secret-key

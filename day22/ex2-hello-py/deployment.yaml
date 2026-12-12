@@ -1,0 +1,23 @@
+# hello-py (Day 2/7 Python app) with the three probes from Day 21.
+# The image must be inside the kind node: kind load docker-image hello-py-app:1.1 --name ai-ops-training
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: hello-py, namespace: hello, labels: {app: hello-py}}
+spec:
+  replicas: 2
+  minReadySeconds: 5
+  selector: {matchLabels: {app: hello-py}}
+  template:
+    metadata: {labels: {app: hello-py}}
+    spec:
+      containers:
+        - name: hello-py
+          image: hello-py-app:1.1
+          imagePullPolicy: IfNotPresent        # the image was loaded into the node, there is no registry to pull from
+          env:
+            - {name: APP_VERSION, value: "1.1"}
+          ports: [{name: http, containerPort: 8080}]
+          startupProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 2, failureThreshold: 30}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, timeoutSeconds: 2, failureThreshold: 3}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5, timeoutSeconds: 2, failureThreshold: 2}
+          resources: {requests: {cpu: 20m, memory: 48Mi}, limits: {memory: 128Mi}}

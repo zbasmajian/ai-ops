@@ -1,0 +1,77 @@
+# Day 11, Exercise 3: CI for the Java API.
+# Copy to .forgejo/workflows/java-ci.yaml in the hello-apps repo, with the Java app in java-app/ at the repo root
+# (copied from day-04-data-services-and-appwrite/java-app, WITHOUT its target/ folder).
+# mvn -B verify runs compile, the JUnit tests (surefire), the JaCoCo report and the shaded jar;
+# both report folders are archived as a build artifact.
+# The job container is node:20-bookworm: Debian 12 only has JDK 17, and the pom compiles for Java 21,
+# so JDK 21 (Temurin) and Maven 3.9 are downloaded as tarballs. Slow on purpose; Day 12/13 bake them in.
+name: java-ci
+on:
+  push:
+    paths:
+      - "java-app/**"
+      - ".forgejo/workflows/java-ci.yaml"
+  workflow_dispatch:
+env:
+  REGISTRY: nexus.platform.svc.cluster.local:5000
+  IMAGE: hello-java-app
+  DOCKER_HOST: tcp://127.0.0.1:2375
+  JAVA_HOME: /opt/jdk
+  MAVEN_VERSION: "3.9.9"
+  TRIVY_VERSION: v0.58.1
+jobs:
+  build:
+    runs-on: docker
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools (JDK 21, Maven, docker CLI, jq, trivy)
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq docker.io jq > /dev/null
+          mkdir -p /opt/jdk
+          curl -sSfL "https://api.adoptium.net/v3/binary/latest/21/ga/linux/x64/jdk/hotspot/normal/eclipse" \
+            | tar -xz -C /opt/jdk --strip-components=1
+          curl -sSfL "https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
+            | tar -xz -C /opt
+          echo "/opt/jdk/bin" >> "$GITHUB_PATH"
+          echo "/opt/apache-maven-${MAVEN_VERSION}/bin" >> "$GITHUB_PATH"
+          curl -sSfL "https://raw.githubusercontent.com/aquasecurity/trivy/${TRIVY_VERSION}/contrib/install.sh" \
+            | sh -s -- -b /usr/local/bin "${TRIVY_VERSION}"
+
+      - name: Test, coverage and package (mvn verify)
+        working-directory: java-app
+        run: |
+          java -version
+          mvn -B verify
+
+      - name: Build image
+        run: docker build -t "$REGISTRY/$IMAGE:${{ github.sha }}" java-app
+
+      - name: Scan the image
+        run: |
+          mkdir -p reports
+          trivy image --severity HIGH,CRITICAL --format json --output reports/trivy-image.json "$REGISTRY/$IMAGE:${{ github.sha }}"
+          jq '[.Results[]?.Vulnerabilities[]?] | length' reports/trivy-image.json
+
+      - name: Push image to Nexus
+        env:
+          NEXUS_USER: ${{ secrets.NEXUS_USER }}
+          NEXUS_PASSWORD: ${{ secrets.NEXUS_PASSWORD }}
+        run: |
+          printf '%s' "$NEXUS_PASSWORD" | docker login "$REGISTRY" -u "$NEXUS_USER" --password-stdin
+          docker push "$REGISTRY/$IMAGE:${{ github.sha }}"
+
+      - name: Collect reports (surefire + JaCoCo)
+        if: always()                 # also when tests failed: that is when you need the reports most
+        run: |
+          mkdir -p reports
+          cp -r java-app/target/surefire-reports reports/surefire || true
+          cp -r java-app/target/site/jacoco reports/jacoco || true
+
+      - uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: java-reports
+          path: reports/

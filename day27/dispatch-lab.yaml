@@ -1,0 +1,55 @@
+# Exercise 6: the course's dispatch.yaml, fixed for MY lab (Day 10 Forgejo + runner, Temporal dev server from Day 27 Step 4).
+# Put it in a repo on Forgejo as .forgejo/workflows/dispatch.yaml. Differences from the course file:
+#   * runs-on: docker  -> my runner's labels are "docker" and "ubuntu-latest" (Day 10), image node:20-bookworm
+#   * no builder image / BuildKit / Nexus: those come from later days and don't exist on my cluster, so the
+#     verify job only checks the Python compiles (a placeholder for "test, scan, build, push")
+#   * TEMPORAL_ADDRESS = the dev server's Service (namespace temporal-dev), Temporal namespace "default"
+#   * the workflow input comes from a file written with printf, so no JSON is typed inside YAML/shell quoting
+# NOT run when written (2026-12-11): check it against your runner before relying on it.
+name: ci-and-dispatch
+on:
+  push:
+    branches: [main]
+    paths:
+      - "python/**"
+      - ".forgejo/workflows/dispatch.yaml"
+
+env:
+  TEMPORAL_CLI_VERSION: "1.10.0"
+  TEMPORAL_CLI_SHA256_LINUX_AMD64: "521f461f3d108902763bb71e85cd0fd382dc9357b59604ae03da6ae734d16890"   # from the course file
+  TEMPORAL_ADDRESS: temporal-dev.temporal-dev.svc.cluster.local:7233      # the runner uses network: host in the runner POD, so cluster DNS works
+  TEMPORAL_NAMESPACE: default
+
+jobs:
+  verify:
+    runs-on: docker
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify (stand-in for build.sh build test secure)
+        run: |
+          apt-get update -qq && apt-get install -y -qq python3 >/dev/null
+          python3 -m py_compile python/*.py
+          echo "verified $(git rev-parse --short HEAD)"
+
+  dispatch:
+    needs: verify
+    runs-on: docker
+    steps:
+      - name: Install the pinned Temporal CLI (checksum verified)
+        run: |
+          f="temporal_cli_${TEMPORAL_CLI_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$f" "https://github.com/temporalio/cli/releases/download/v${TEMPORAL_CLI_VERSION}/$f"
+          echo "$TEMPORAL_CLI_SHA256_LINUX_AMD64  $f" | sha256sum -c -
+          tar -xzf "$f" temporal && install -m 0755 temporal /usr/local/bin/temporal
+          temporal --version
+      - name: Start the workflow and exit (fire and forget)
+        run: |
+          batch="BATCH-$(date -u +%Y-%m)"
+          printf '{"batch_id": "%s", "cooling_off_seconds": 60}\n' "$batch" > input.json
+          temporal workflow start \
+            --task-queue enterprise-batch-queue \
+            --type MonthlyTaxProcessingWorkflow \
+            --workflow-id "monthly-tax-${batch}" \
+            --id-conflict-policy UseExisting \
+            --input-file input.json
+          echo "dispatched monthly-tax-${batch}; this job ends here and does not wait"

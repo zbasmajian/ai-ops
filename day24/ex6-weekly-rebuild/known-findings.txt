@@ -1,0 +1,3 @@
+# security/known-findings.txt: accepted findings, one ID per line, then why and until when.
+# Example (fake ID):
+# CVE-0000-00000  accepted 2026-12-11 by labadmin: not reachable (no XML parsing); expires 2027-01-31

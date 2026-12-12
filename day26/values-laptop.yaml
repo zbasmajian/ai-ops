@@ -1,0 +1,13 @@
+# Extra memory savers for Appwrite on an 8 GB laptop. Use AFTER the course file, so these win:
+#   helm install appwrite oci://ghcr.io/appwrite/charts/appwrite --version 2.1.0 -n appwrite --create-namespace `
+#     -f day-10-local-platform\platform\appwrite\values-local.yaml -f heyjobs-labs\day26\values-laptop.yaml --wait --timeout 15m
+# Every key below exists in chart 2.1.0 (checked with `helm template` on 2026-12-11).
+exiftool:
+  enabled: false        # strips photo metadata from uploads to buckets: not used today (saves 128Mi request)
+tests:
+  enabled: false        # the chart's `helm test` pods: not needed for the lab
+compute:
+  executor:
+    resources:          # the Docker-in-Docker daemon that runs EVERY function container
+      requests: {cpu: 250m, memory: 512Mi}     # chart default 500m / 1Gi
+      limits: {memory: 2Gi}                    # chart default 4Gi; 3 small runtimes fit easily

@@ -1,5 +1,16 @@
 # Day 1 tutorial: from a bare laptop to a running Kubernetes cluster
 
+## Purpose
+
+Get a Windows laptop from nothing to a working local Kubernetes cluster, and understand what you just built. Every later day runs on this setup, so it is worth knowing which tool does what and how to stop, start and rebuild the cluster without fear. In a company this is the "developer workstation" baseline every engineer gets on day one.
+
+**By the end of this day you can:**
+
+- install the toolchain (package manager, Docker Desktop, Git, kind, kubectl, k9s)
+- create, stop, start and destroy a kind cluster, and read its output
+- explain that a kind "node" is just a Docker container
+- use the comfort tools (k9s, lazydocker) to look around
+
 A step-by-step walkthrough you can do from zero on a fresh machine. Every command says what it does
 and what you should see. Homework solutions are in [`HOMEWORK-ANSWERS.md`](HOMEWORK-ANSWERS.md).
 

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "docker:pinDigests"],
+  "timezone": "America/Los_Angeles",
+  "schedule": ["before 6am on monday"],
+  "prConcurrentLimit": 5,
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "labels": ["security"],
+    "schedule": ["at any time"],
+    "prPriority": 10
+  },
+  "kubernetes": {
+    "managerFilePatterns": ["/^k8s\\/.*\\.ya?ml$/"]
+  },
+  "packageRules": [
+    {
+      "description": "Patch-level updates of test-only tools are low risk: group them, still through CI",
+      "matchDepTypes": ["devDependencies"],
+      "matchUpdateTypes": ["patch"],
+      "groupName": "dev tool patches"
+    },
+    {
+      "description": "Major versions always need a human",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Base images: digest and patch bumps arrive as one reviewed PR a week",
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["digest", "patch"],
+      "groupName": "base image refresh"
+    },
+    {
+      "description": "HOMEWORK Ex3: dev-only tools (pytest & co. in requirements-dev.txt): patch updates merge themselves, but only when CI is green",
+      "matchFileNames": ["app/requirements-dev.txt"],
+      "matchUpdateTypes": ["patch"],
+      "groupName": "dev tool patches",
+      "automerge": true,
+      "automergeType": "pr",
+      "ignoreTests": false
+    },
+    {
+      "description": "HOMEWORK Ex3: what ships to production (runtime pins, the base image) NEVER automerges, whatever an earlier rule said. Last rule wins.",
+      "matchFileNames": ["app/requirements.txt", "app/Dockerfile", "k8s/**"],
+      "automerge": false
+    }
+  ]
+}

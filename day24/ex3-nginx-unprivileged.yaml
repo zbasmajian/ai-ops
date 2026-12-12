@@ -1,0 +1,30 @@
+# The fix for Ex3: an image BUILT to run as non-root (port 8080, writable paths under /tmp),
+# plus every field "restricted" requires. Expected: admitted and Running.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: nginx-nonroot, namespace: hardened}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: nginx-nonroot}}
+  template:
+    metadata: {labels: {app: nginx-nonroot}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101                     # the nginx user in nginxinc/nginx-unprivileged
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: nginx
+          image: nginxinc/nginx-unprivileged:1.27-alpine
+          ports: [{containerPort: 8080}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}   # pid file and caches live under /tmp in this image
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 16Mi}

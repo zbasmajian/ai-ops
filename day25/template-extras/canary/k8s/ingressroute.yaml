@@ -1,0 +1,10 @@
+# Canary variant of the IngressRoute: points at the TraefikService Flagger creates (weighted primary/canary).
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata: {name: __APP__, namespace: __APP__}
+spec:
+  entryPoints: [web]
+  routes:
+    - match: Host(`__APP__.localhost`)
+      kind: Rule
+      services: [{name: __APP__, kind: TraefikService, port: 80}]

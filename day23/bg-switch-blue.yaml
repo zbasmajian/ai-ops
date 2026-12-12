@@ -1,0 +1,6 @@
+# Switch back (the instant rollback of blue/green).
+#   kubectl -n patch-demo patch svc patch-demo-bg --patch-file C:\Workspace\aiops-training\heyjobs-labs\day23\bg-switch-blue.yaml
+spec:
+  selector:
+    app: patch-demo-bg
+    color: blue

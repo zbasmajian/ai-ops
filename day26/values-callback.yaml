@@ -1,0 +1,23 @@
+# Exercise 4, option A: let function runtimes call the Appwrite API back, inside the cluster.
+# The chart's executor NetworkPolicy allows runtimes to reach only DNS, the S3 store and PUBLIC addresses.
+# The API's Service IP (10.96.x.x) and pod IPs (10.244.x.x) are private, so a callback is dropped.
+# This rule opens exactly one more door: executor pods -> the API pods, TCP 8080 (the API container's port;
+# the Service maps 80 -> 8080, and a NetworkPolicy sees the pod port).
+# Pair it with the function variable APPWRITE_ENDPOINT=http://appwrite-api.appwrite.svc.cluster.local/v1
+#   helm upgrade appwrite oci://ghcr.io/appwrite/charts/appwrite --version 2.1.0 -n appwrite `
+#     -f day-10-local-platform\platform\appwrite\values-local.yaml -f heyjobs-labs\day26\values-laptop.yaml `
+#     -f heyjobs-labs\day26\values-callback.yaml --wait --timeout 15m
+compute:
+  executor:
+    networkPolicy:
+      extraEgress:
+        - to:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: appwrite}
+              podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: appwrite
+                  app.kubernetes.io/instance: appwrite
+                  app.kubernetes.io/component: api
+          ports:
+            - {port: 8080, protocol: TCP}

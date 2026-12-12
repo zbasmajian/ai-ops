@@ -1,0 +1,50 @@
+# greeter-api in namespace apps, with all three probe types (Day 21, Exercise 1).
+#   docker build -t greeter-api:1.0 heyjobs-labs\day21\ex1-greeter-api
+#   kind load docker-image greeter-api:1.0 --name ai-ops-training
+#   kubectl apply -f heyjobs-labs\day21\ex1-greeter-api\k8s.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: greeter-api, namespace: apps, labels: {app: greeter-api}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: greeter-api}}
+  template:
+    metadata: {labels: {app: greeter-api}}
+    spec:
+      containers:
+        - name: greeter-api
+          image: greeter-api:1.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: APP_VERSION, value: "1.0"}
+            - {name: GIT_SHA, value: "local"}
+            # readiness follows this dependency: if hello-py is down, greeter-api stops getting traffic
+            - {name: DEPENDENCY_URL, value: "http://hello-py.apps/healthz"}
+          ports: [{containerPort: 8080}]
+          # startup: allow up to 30 x 2 s = 60 s to come up; liveness/readiness wait until this passes
+          startupProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 2, failureThreshold: 30}
+          # liveness: 3 misses in a row (about 30 s) = restart the container
+          livenessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 10, timeoutSeconds: 2, failureThreshold: 3}
+          # readiness: 2 misses (about 10 s) = take the pod out of the Service endpoints, no restart
+          readinessProbe: {httpGet: {path: /readyz, port: 8080}, periodSeconds: 5, timeoutSeconds: 2, failureThreshold: 2}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 192Mi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: greeter-api, namespace: apps}
+spec:
+  selector: {app: greeter-api}
+  ports: [{name: http, port: 80, targetPort: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: greeter-api, namespace: apps}
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: greeter.localhost
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: greeter-api, port: {number: 80}}}}

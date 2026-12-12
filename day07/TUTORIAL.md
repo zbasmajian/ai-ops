@@ -1,5 +1,16 @@
 # Day 7 tutorial: Traefik, one front door for your apps
 
+## Purpose
+
+Put one front door (Traefik) in front of all your apps: route by hostname and path, add middlewares like rate limiting and basic auth, split traffic, and serve HTTPS. Every company with more than one web app has an ingress layer like this, and most "the site is down" investigations pass through it.
+
+**By the end of this day you can:**
+
+- install Traefik with Helm and route with standard Ingress objects
+- use IngressRoute and middlewares (rate limit, basic auth)
+- do an 80/20 weighted traffic split
+- debug routing, and serve HTTPS with locally trusted certificates (mkcert)
+
 A step-by-step walkthrough you can do from zero on a fresh machine. Every file is explained line by
 line, every command says what it does and what you should see. Homework solutions are in
 [`HOMEWORK-ANSWERS.md`](HOMEWORK-ANSWERS.md).

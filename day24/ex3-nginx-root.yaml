@@ -1,0 +1,17 @@
+# Homework Day 24 Ex3: the stock nginx image (runs as root, binds port 80, writes to /var/cache/nginx)
+# into the "hardened" namespace (Pod Security "restricted" enforced). Expected: the API server
+# REJECTS the pods; the Deployment exists but has 0 pods. Read why in the ReplicaSet's events.
+#   kubectl apply -f C:\Workspace\aiops-training\heyjobs-labs\day24\ex3-nginx-root.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: nginx-root, namespace: hardened}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: nginx-root}}
+  template:
+    metadata: {labels: {app: nginx-root}}
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27
+          ports: [{containerPort: 80}]

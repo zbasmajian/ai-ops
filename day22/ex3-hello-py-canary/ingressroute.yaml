@@ -1,0 +1,10 @@
+# Exercise 3: point at the TraefikService Flagger creates (it splits primary/canary by weight).
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata: {name: hello-py, namespace: hello}
+spec:
+  entryPoints: [web]
+  routes:
+    - match: Host(`hello-py.localhost`)
+      kind: Rule
+      services: [{name: hello-py, kind: TraefikService, port: 80}]

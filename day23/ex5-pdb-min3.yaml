@@ -1,0 +1,8 @@
+# Homework Ex5: a PodDisruptionBudget that can never be satisfied during a drain:
+# 3 replicas and "at least 3 must stay available" means ZERO voluntary evictions are allowed.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: patch-demo, namespace: patch-demo}
+spec:
+  minAvailable: 3
+  selector: {matchLabels: {app: patch-demo}}
