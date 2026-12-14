@@ -33,7 +33,7 @@ jobs:
         run: docker build --pull --no-cache -t "$IMAGE" app
 
       - name: Scan (fixable HIGH/CRITICAL)
-        run: trivy image --severity HIGH,CRITICAL --ignore-unfixed --format json --output scan.json "$IMAGE"
+        run: trivy image --timeout 20m --severity HIGH,CRITICAL --ignore-unfixed --format json --output scan.json "$IMAGE"
 
       - name: Compare with the accepted baseline
         # security/known-findings.txt: one CVE/GHSA ID per line, each one reviewed and accepted

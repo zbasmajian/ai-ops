@@ -291,14 +291,16 @@ TOTAL                     204     99    51%
 
 ## Step 2. The pipeline file, line by line
 
-File: `day-11-first-ci-and-kubectl/ci/python-ci.yaml`. Copy it into the repo, and change the
-Trivy version while copying:
+File: `day-11-first-ci-and-kubectl/ci/python-ci.yaml`. Copy it into the repo, and make two
+changes while copying: a newer Trivy version, and a longer Trivy time limit:
 
 ```powershell
 New-Item -ItemType Directory -Force .forgejo\workflows | Out-Null
-$wf = (Get-Content -Raw C:\Workspace\aiops-training\day-11-first-ci-and-kubectl\ci\python-ci.yaml) -replace 'v0\.58\.1', 'v0.77.0'
+$wf = (Get-Content -Raw C:\Workspace\aiops-training\day-11-first-ci-and-kubectl\ci\python-ci.yaml) `
+        -replace 'v0\.58\.1', 'v0.77.0' `
+        -replace 'trivy (fs|image) ', 'trivy $1 --timeout 20m '
 [IO.File]::WriteAllText("$PWD\.forgejo\workflows\python-ci.yaml", $wf)
-Select-String -Path .forgejo\workflows\python-ci.yaml -Pattern 'trivy' | Select-Object -First 1   # shows v0.77.0
+Select-String -Path .forgejo\workflows\python-ci.yaml -Pattern 'v0.77.0|--timeout'   # 3 lines
 ```
 
 > **Why not copy the course file as is?** It pins Trivy **v0.58.1**, and that version can't be
@@ -307,11 +309,19 @@ Select-String -Path .forgejo\workflows\python-ci.yaml -Pattern 'trivy' | Select-
 > unchanged, the `Install tools` step fails right after `found version: 0.58.1`.
 > v0.77.0 was the newest release then. If it 404s too one day, take the newest tag from
 > https://github.com/aquasecurity/trivy/releases.
+>
+> **Why `--timeout 20m`?** Trivy's default time limit is **5 minutes**, and the clock includes
+> downloading its vulnerability database (about 150 MB) on the first scan. Inside the kind cluster
+> that download took **6 minutes** on my machine, so the scan step died with
+> `context deadline exceeded` before scanning anything. 20 minutes leaves room; Day 13 removes the
+> download from every run.
 
 | Piece | Meaning |
 |---|---|
 | `Get-Content -Raw FILE` | the whole file as one string (not a list of lines) |
 | `-replace 'v0\.58\.1', 'v0.77.0'` | swap the version text; the first part is a regex, so `\.` means a literal dot |
+| `-replace 'trivy (fs\|image) ', 'trivy $1 --timeout 20m '` | add the flag to both scans; `(fs\|image)` captures the word, `$1` puts it back (single quotes, so PowerShell leaves `$1` for the regex) |
+| `` ` `` at the end of a line | continue the command on the next line |
 | `[IO.File]::WriteAllText(...)` | write the text without the byte-order mark (BOM) that Windows PowerShell 5.1's `Set-Content -Encoding utf8` adds |
 
 ```yaml
@@ -350,7 +360,8 @@ jobs:
                                          # tests + coverage table + coverage.xml + junit.xml (Day 9)
 
       - name: Scan the source tree (dependencies and secrets)
-        run: trivy fs --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 0 python-hello
+        run: trivy fs --timeout 20m --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 0 python-hello
+                                         # --timeout 20m: added by the copy command (default 5m is too short here)
                                          # known-vulnerable packages in requirements*.txt + leaked secrets.
                                          # --exit-code 0: REPORT only, never fail the job (Exercise 5 changes this idea)
 
@@ -361,7 +372,7 @@ jobs:
       - name: Scan the image
         run: |
           mkdir -p reports
-          trivy image --severity HIGH,CRITICAL --format json --output reports/trivy-image.json "$REGISTRY/$IMAGE:${{ github.sha }}"
+          trivy image --timeout 20m --severity HIGH,CRITICAL --format json --output reports/trivy-image.json "$REGISTRY/$IMAGE:${{ github.sha }}"
                                          # scan OS + Python packages in the image, save as JSON
           jq '[.Results[]?.Vulnerabilities[]?] | length' reports/trivy-image.json
                                          # print how many HIGH/CRITICAL findings (no exit code: report only)
@@ -856,6 +867,7 @@ workflow in the Actions page (**⋯ → Disable workflow**) or delete the file a
 | `apt-get` / `curl` step fails with a network error | the job container can't reach the internet, or a mirror is slow | re-run; check Docker Desktop's network |
 | `Install tools` fails right after `found version: 0.58.1` (the debug log says `received HTTP status 404`) | that Trivy version was removed from the download server | use `v0.77.0` (Step 2) or the newest tag from the Trivy releases page; commit and push the workflow |
 | `Install tools` takes minutes every time | the job container is new on every run | expected today; Days 12–13 |
+| Scan step: `FATAL ... context deadline exceeded` (often naming a file such as `.coverage`) and `Provide a higher timeout value` | the 5-minute default ran out, mostly spent downloading the vulnerability DB | `--timeout 20m` on every `trivy fs` / `trivy image` (Step 2); commit and push |
 | Trivy step: `failed to download vulnerability DB` / `TOOMANYREQUESTS` | Trivy's DB comes from `ghcr.io`, rate limited | re-run later; Day 13 bakes or mirrors it |
 | `Cannot connect to the Docker daemon at tcp://127.0.0.1:2375` | `DOCKER_HOST` missing, or the dind sidecar restarted | keep the `env: DOCKER_HOST`; check `kubectl -n platform logs deploy/forgejo-runner -c dind` |
 | Push: `denied` / `403 Forbidden` | Nexus EULA not accepted, or Docker Bearer Token realm off | Part A |
@@ -879,8 +891,8 @@ workflow in the Actions page (**⋯ → Disable workflow**) or delete the file a
 
 ```powershell
 # the pipeline
-$wf = (Get-Content -Raw C:\Workspace\aiops-training\day-11-first-ci-and-kubectl\ci\python-ci.yaml) -replace 'v0\.58\.1', 'v0.77.0'
-[IO.File]::WriteAllText("$PWD\.forgejo\workflows\python-ci.yaml", $wf)     # course pin v0.58.1 is gone (404)
+$wf = (Get-Content -Raw C:\Workspace\aiops-training\day-11-first-ci-and-kubectl\ci\python-ci.yaml) -replace 'v0\.58\.1', 'v0.77.0' -replace 'trivy (fs|image) ', 'trivy $1 --timeout 20m '
+[IO.File]::WriteAllText("$PWD\.forgejo\workflows\python-ci.yaml", $wf)     # v0.58.1 is gone (404); 5m default timeout too short
 git add .forgejo python-hello; git commit -m "..."; git push forgejo main      # stop if one fails
 git commit --allow-empty -m "re-run"      # NOT enough with a paths: filter; touch a file in python-hello/
 (Invoke-RestMethod "$FJ/repos/labadmin/hello-apps/actions/tasks" -Headers $FJ_H).workflow_runs | Format-Table run_number, name, status
