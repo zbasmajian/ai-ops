@@ -18,7 +18,7 @@ env:
   DOCKER_HOST: tcp://127.0.0.1:2375
   JAVA_HOME: /opt/jdk
   MAVEN_VERSION: "3.9.9"
-  TRIVY_VERSION: v0.58.1
+  TRIVY_VERSION: v0.77.0   # course pin v0.58.1 is no longer downloadable (404)
 jobs:
   build:
     runs-on: docker

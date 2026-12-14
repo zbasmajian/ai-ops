@@ -293,7 +293,7 @@ File: `day-13-ci-at-scale-build-sh/ci/builder/Dockerfile`
 FROM eclipse-temurin:21-jdk                 # Ubuntu + JDK 21 (Java needs the newest toolchain here)
 ARG TARGETARCH                              # amd64 / arm64, filled in by BuildKit
 ARG KUBECTL_VERSION=v1.32.0                 # every tool version pinned in one place
-ARG TRIVY_VERSION=v0.58.1
+ARG TRIVY_VERSION=v0.58.1                   # REMOVED from Trivy's downloads (404): override, see below
 ARG BUILDKIT_VERSION=v0.18.2
 ARG OPA_VERSION=v1.0.0
 ARG GITLEAKS_VERSION=8.21.2
@@ -329,13 +329,14 @@ $CTX = "$env:TEMP\builder-ctx"
 New-Item -ItemType Directory -Force "$CTX\tools" | Out-Null
 Copy-Item tools\build.sh, tools\check-docs-touched.sh "$CTX\tools\"
 Measure-Command {
-  docker build -f day-13-ci-at-scale-build-sh\ci\builder\Dockerfile -t localhost:30500/builder:1 $CTX | Out-Host
+  docker build --build-arg TRIVY_VERSION=v0.77.0 -f day-13-ci-at-scale-build-sh\ci\builder\Dockerfile -t localhost:30500/builder:1 $CTX | Out-Host
 } | Select-Object TotalSeconds
 docker images localhost:30500/builder
 ```
 
 | Piece | Meaning |
 |---|---|
+| `--build-arg TRIVY_VERSION=v0.77.0` | override the Dockerfile's `ARG` default. The course pins Trivy `v0.58.1`, which can no longer be downloaded (404 since every version before 0.69.3 was removed), so without this the build fails at the Trivy step. If v0.77.0 ever 404s too, take the newest tag from https://github.com/aquasecurity/trivy/releases |
 | `-f PATH\Dockerfile` | the Dockerfile can live anywhere; `COPY` paths are relative to the **context** (last argument) |
 | `$CTX` with `tools\build.sh` inside | the context mirrors the `tools/` path the Dockerfile expects |
 | `-t localhost:30500/builder:1` | named for Nexus' outside address, so it can be pushed as is |
@@ -584,7 +585,7 @@ BuildSh --dir day-03-kind-kubernetes/k8s; $LASTEXITCODE         # 2
 docker run --rm -v "${PWD}:/w" -w /w python:3.12-slim bash heyjobs-labs/day13/test-build-sh.sh tools/build.sh
 
 # builder image (small context)
-docker build -f day-13-ci-at-scale-build-sh\ci\builder\Dockerfile -t localhost:30500/builder:1 $env:TEMP\builder-ctx
+docker build --build-arg TRIVY_VERSION=v0.77.0 -f day-13-ci-at-scale-build-sh\ci\builder\Dockerfile -t localhost:30500/builder:1 $env:TEMP\builder-ctx
 docker push localhost:30500/builder:1
 docker image inspect localhost:30500/builder:1 --format '{{.Size}}'
 

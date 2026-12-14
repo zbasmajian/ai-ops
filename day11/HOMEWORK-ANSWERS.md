@@ -231,6 +231,10 @@ Also checked: the four download URLs in the workflows (`go.dev/dl/go1.23.4...`, 
 JDK 21, Maven 3.9.9, Trivy's `v0.58.1/contrib/install.sh`) all answered `200`. The whole workflows
 were **not** run.
 
+> **Update 2026-12-14:** the installer script still answers 200, but the Trivy **binary** v0.58.1
+> is gone: the installer's download now gets **404** (every version before 0.69.3 was removed).
+> My `go-ci.yaml` and `java-ci.yaml` now pin `v0.77.0`; see Day 11 Step 2.
+
 ### Things to notice
 
 - `GITHUB_PATH` / `GITHUB_ENV` work in Forgejo too: a step writes to the file, the **next** steps

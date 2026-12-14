@@ -14,7 +14,7 @@ jobs:
       DOCKER_HOST: tcp://127.0.0.1:2375                  # the runner pod's DinD sidecar
       IMAGE: patch-demo:weekly
       DOCKER_CLI_VERSION: "27.5.1"                       # static docker CLI; must talk to docker:27-dind
-      TRIVY_VERSION: "0.58.1"                            # the course pin (tools/versions.env); record what you use
+      TRIVY_VERSION: "0.77.0"                            # course pin 0.58.1 was removed (404); record what you use
     steps:
       - uses: actions/checkout@v4
 
