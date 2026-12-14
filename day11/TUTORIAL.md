@@ -578,9 +578,17 @@ plain HTTP for `localhost` registries. The node can't use the cluster DNS name
 this differently; if your pods show `ErrImagePull ... 401 Unauthorized`, this is the fix.)
 
 ```powershell
+if (-not $NX_PW) {                   # set in Step 3; a new window doesn't have it: ask again
+  $NX_PW = [Net.NetworkCredential]::new('', (Read-Host "Nexus admin password" -AsSecureString)).Password
+}
 kubectl -n apps create secret docker-registry nexus-pull `
   --docker-server=localhost:30500 --docker-username=admin --docker-password=$NX_PW
+kubectl -n apps get secret nexus-pull           # must exist before the deploy below
 ```
+
+> Check that the last command lists `nexus-pull`. Without it, the deploy below can't pull. The pods
+> show `ImagePullBackOff`, `kubectl get events` says `FailedToRetrieveImagePullSecret ... (nexus-pull)`
+> and `no basic auth credentials`, and `rollout status` ends with `exceeded its progress deadline`.
 
 Now deploy. `$SHA` must be the commit whose pipeline pushed the image:
 
@@ -875,6 +883,8 @@ workflow in the Actions page (**⋯ → Disable workflow**) or delete the file a
 | Push: `http: server gave HTTP response to HTTPS client` | dind doesn't know Nexus is plain HTTP | the dind `--insecure-registry=nexus.platform.svc.cluster.local:5000` arg (Day 10 runner.yaml) |
 | `upload-artifact`: errors about the artifact API | `@v4` used | use `actions/upload-artifact@v3` on Forgejo |
 | Pods `ErrImagePull`, `401 Unauthorized` | Nexus refuses anonymous pulls | the `nexus-pull` secret + patch (Step 6) |
+| `rollout status`: `exceeded its progress deadline`; events: `FailedToRetrieveImagePullSecret ... (nexus-pull)`, `no basic auth credentials` | the Deployment names `nexus-pull`, but the secret doesn't exist (e.g. Step 6 run in a new window, where `$NX_PW` from Step 3 is empty) | create it (Step 6), then `kubectl -n apps rollout restart deploy/hello-py-ci` |
+| Push step: `login attempt ... failed with status: 403 Forbidden` | Nexus EULA not accepted (`curl.exe -s http://localhost:30500/v2/` says so) | accept it in the Nexus UI (Day 10 Step 7), then re-run the job |
 | Pods `ErrImagePull`, `not found` | `$SHA` isn't a commit the pipeline pushed (e.g. a later local commit) | take the SHA from the run page or the Nexus listing |
 | Pods `ErrImagePull` for `REPLACE_ME` right after `apply` | the placeholder tag | expected until `set image` |
 | `apply` broke a running deployment | the file still had `REPLACE_ME`: apply undid `set image` | `kubectl diff` first; put the SHA in the file (Step 7) |
