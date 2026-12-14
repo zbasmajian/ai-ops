@@ -336,7 +336,7 @@ two steps:
       - name: Scan the image
         run: |
           mkdir -p reports
-          trivy image --exit-code 1 --severity CRITICAL --format json --output reports/trivy-image.json "$REGISTRY/$IMAGE:${{ github.sha }}"
+          trivy image --timeout 20m --exit-code 1 --severity CRITICAL --format json --output reports/trivy-image.json "$REGISTRY/$IMAGE:${{ github.sha }}"
           jq '[.Results[]?.Vulnerabilities[]?] | length' reports/trivy-image.json
 ```
 
