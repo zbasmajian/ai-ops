@@ -291,12 +291,28 @@ TOTAL                     204     99    51%
 
 ## Step 2. The pipeline file, line by line
 
-File: `day-11-first-ci-and-kubectl/ci/python-ci.yaml`. Copy it into the repo:
+File: `day-11-first-ci-and-kubectl/ci/python-ci.yaml`. Copy it into the repo, and change the
+Trivy version while copying:
 
 ```powershell
 New-Item -ItemType Directory -Force .forgejo\workflows | Out-Null
-Copy-Item C:\Workspace\aiops-training\day-11-first-ci-and-kubectl\ci\python-ci.yaml .forgejo\workflows\python-ci.yaml
+$wf = (Get-Content -Raw C:\Workspace\aiops-training\day-11-first-ci-and-kubectl\ci\python-ci.yaml) -replace 'v0\.58\.1', 'v0.77.0'
+[IO.File]::WriteAllText("$PWD\.forgejo\workflows\python-ci.yaml", $wf)
+Select-String -Path .forgejo\workflows\python-ci.yaml -Pattern 'trivy' | Select-Object -First 1   # shows v0.77.0
 ```
+
+> **Why not copy the course file as is?** It pins Trivy **v0.58.1**, and that version can't be
+> downloaded any more. Trivy's download server (`get.trivy.dev`) and the GitHub release page both
+> answer **404** for every version older than 0.69.3 (checked 2026-12-14). With the course file
+> unchanged, the `Install tools` step fails right after `found version: 0.58.1`.
+> v0.77.0 was the newest release then. If it 404s too one day, take the newest tag from
+> https://github.com/aquasecurity/trivy/releases.
+
+| Piece | Meaning |
+|---|---|
+| `Get-Content -Raw FILE` | the whole file as one string (not a list of lines) |
+| `-replace 'v0\.58\.1', 'v0.77.0'` | swap the version text; the first part is a regex, so `\.` means a literal dot |
+| `[IO.File]::WriteAllText(...)` | write the text without the byte-order mark (BOM) that Windows PowerShell 5.1's `Set-Content -Encoding utf8` adds |
 
 ```yaml
 name: python-ci                          # the name in the Actions list
@@ -320,9 +336,9 @@ jobs:
           apt-get update -qq             # refresh Debian's package lists (-qq: quiet)
           apt-get install -y -qq python3-venv python3-pip docker.io curl jq > /dev/null
                                          # Python 3.11 (Debian 12), the docker CLI, curl, jq
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin v0.58.1
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin v0.77.0
                                          # download Trivy's installer from GitHub and run it:
-                                         # trivy v0.58.1 into /usr/local/bin
+                                         # trivy v0.77.0 into /usr/local/bin (course file: v0.58.1, now 404)
           trivy --version
 
       - name: Unit tests and coverage
@@ -375,9 +391,12 @@ Things worth noticing (they come back in the review checklist, Step 9):
   pattern is to pass it as an environment variable (`env: NEXUS_PASSWORD: ${{ secrets.NEXUS_PASSWORD }}`
   and `printf '%s' "$NEXUS_PASSWORD" | docker login ...`). My Exercise 3 workflows do that.
 - `curl ... trivy/main/contrib/install.sh | sh`: runs a script from the **main branch** of someone
-  else's repo, as root, on every build. The binary version is pinned (`v0.58.1`), the installer
-  isn't. Pin it to the tag (`.../trivy/v0.58.1/contrib/install.sh`) or, better, bake it into an
+  else's repo, as root, on every build. The binary version is pinned (`v0.77.0`), the installer
+  isn't. Pin it to the tag (`.../trivy/v0.77.0/contrib/install.sh`) or, better, bake it into an
   image (Day 13).
+- A pinned version can **disappear**: that's what happened to the course's `v0.58.1`. Downloading a
+  tool from the internet on every run means every run depends on that download still existing.
+  Baking it into an image (Day 13) or mirroring it in Nexus protects you.
 - `actions/upload-artifact@v3`: the course pins v3. Artifact actions v4 use a newer protocol that
   only recent Forgejo versions implement, so don't blindly "upgrade" to `@v4` from a GitHub example;
   if you do, check that the upload step really works on your Forgejo.
@@ -835,6 +854,7 @@ workflow in the Actions page (**⋯ → Disable workflow**) or delete the file a
 | No `python-ci` run after a push | nothing under `python-hello/` (or the workflow file) changed: the `paths:` filter | change a file in `python-hello/`; an empty commit changes no files (see HOMEWORK Exercise 2) |
 | Run stuck in **Waiting** | runner down, or busy with another job (`capacity: 1`) | `kubectl -n platform get pods`; wait for the other job |
 | `apt-get` / `curl` step fails with a network error | the job container can't reach the internet, or a mirror is slow | re-run; check Docker Desktop's network |
+| `Install tools` fails right after `found version: 0.58.1` (the debug log says `received HTTP status 404`) | that Trivy version was removed from the download server | use `v0.77.0` (Step 2) or the newest tag from the Trivy releases page; commit and push the workflow |
 | `Install tools` takes minutes every time | the job container is new on every run | expected today; Days 12–13 |
 | Trivy step: `failed to download vulnerability DB` / `TOOMANYREQUESTS` | Trivy's DB comes from `ghcr.io`, rate limited | re-run later; Day 13 bakes or mirrors it |
 | `Cannot connect to the Docker daemon at tcp://127.0.0.1:2375` | `DOCKER_HOST` missing, or the dind sidecar restarted | keep the `env: DOCKER_HOST`; check `kubectl -n platform logs deploy/forgejo-runner -c dind` |
@@ -859,7 +879,8 @@ workflow in the Actions page (**⋯ → Disable workflow**) or delete the file a
 
 ```powershell
 # the pipeline
-Copy-Item C:\Workspace\aiops-training\day-11-first-ci-and-kubectl\ci\python-ci.yaml .forgejo\workflows\
+$wf = (Get-Content -Raw C:\Workspace\aiops-training\day-11-first-ci-and-kubectl\ci\python-ci.yaml) -replace 'v0\.58\.1', 'v0.77.0'
+[IO.File]::WriteAllText("$PWD\.forgejo\workflows\python-ci.yaml", $wf)     # course pin v0.58.1 is gone (404)
 git add .forgejo python-hello; git commit -m "..."; git push forgejo main      # stop if one fails
 git commit --allow-empty -m "re-run"      # NOT enough with a paths: filter; touch a file in python-hello/
 (Invoke-RestMethod "$FJ/repos/labadmin/hello-apps/actions/tasks" -Headers $FJ_H).workflow_runs | Format-Table run_number, name, status
