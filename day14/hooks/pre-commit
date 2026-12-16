@@ -3,9 +3,9 @@
 # Git for Windows runs hooks with its own bundled bash, even when you type `git commit` in PowerShell.
 # Order: a local gitleaks if there is one, else the gitleaks container, else REFUSE the commit
 # (the course version lets the commit through when gitleaks is missing).
-# Install (PowerShell, from the repo you want to protect):
-#   $h = (Get-Content -Raw C:\Workspace\aiops-training\heyjobs-labs\day14\hooks\pre-commit) -replace "`r`n", "`n"
-#   [IO.File]::WriteAllText("$PWD\.git\hooks\pre-commit", $h)
+# Install (Command Prompt, from the repo you want to protect):
+#   copy C:\Workspace\aiops-training\heyjobs-labs\day14\hooks\pre-commit .git\hooks\pre-commit
+# heyjobs-labs/.gitattributes checks this file out with LF endings, so a plain copy is safe.
 # Bypass (then CI must catch it): git commit --no-verify
 set -euo pipefail
 
