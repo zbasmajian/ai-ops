@@ -1,0 +1,4 @@
+# Windows batch files: CRLF, or cmd.exe can misread labels and goto.
+*.cmd text eol=crlf
+# Git hooks run under Git's bash: LF, or "#!/usr/bin/env bash" becomes "bash\r" and fails.
+day14/hooks/* text eol=lf
