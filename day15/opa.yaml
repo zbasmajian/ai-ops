@@ -1,0 +1,34 @@
+# Fixed copy of day-15-guard-rails-and-opa/policies/opa.yaml (heyjobs-labs, Day 15): adds --ignore=..*
+# because a mounted ConfigMap also contains hidden ..data/ and ..<timestamp>/ links to the same files,
+# and OPA would load every policy three times ("multiple default rules data.deploy.allow found").
+#
+# OPA running as an HTTP decision service in the cluster. Policies come from the ConfigMap
+# "opa-policies" which you create from the .rego files (see the lesson), never by hand-editing here.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: opa, namespace: platform, labels: {app: opa}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: opa}}
+  template:
+    metadata: {labels: {app: opa}}
+    spec:
+      containers:
+        - name: opa
+          image: openpolicyagent/opa:1.0.0
+          args: ["run", "--server", "--addr=:8181", "--log-level=info", "--ignore=..*", "/policies"]
+          ports: [{containerPort: 8181}]
+          readinessProbe: {httpGet: {path: /health, port: 8181}, periodSeconds: 5}
+          resources: {limits: {memory: 256Mi}}
+          volumeMounts:
+            - {name: policies, mountPath: /policies, readOnly: true}
+      volumes:
+        - name: policies
+          configMap: {name: opa-policies}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: opa, namespace: platform}
+spec:
+  selector: {app: opa}
+  ports: [{name: http, port: 8181, targetPort: 8181}]
