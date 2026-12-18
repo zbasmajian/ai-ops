@@ -1,0 +1,24 @@
+# FIXED COPY of day-17-observability/observability/telemetrygen-job.yaml (heyjobs-labs, 2026-12-17).
+# One change, in the "logs" container: telemetrygen v0.115.0's `logs` command has no --service flag
+# ("Error: unknown flag: --service"), so that container failed and the whole Job ended Failed.
+# The service name is set as a resource attribute instead: --otlp-attributes service.name="telemetrygen".
+# Sends synthetic traces, then logs, to the gateway so you can prove the pipeline before real apps exist.
+# Image and flags: check https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/cmd/telemetrygen
+apiVersion: batch/v1
+kind: Job
+metadata: {name: telemetrygen, namespace: observability}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: traces
+          image: ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:v0.115.0
+          args: ["traces", "--otlp-endpoint", "otel-gateway.observability:4317", "--otlp-insecure",
+                 "--service", "telemetrygen", "--traces", "20", "--child-spans", "2"]
+        - name: logs
+          image: ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:v0.115.0
+          args: ["logs", "--otlp-endpoint", "otel-gateway.observability:4317", "--otlp-insecure",
+                 "--otlp-attributes", "service.name=\"telemetrygen\"", "--logs", "20", "--body", "hello from telemetrygen"]
