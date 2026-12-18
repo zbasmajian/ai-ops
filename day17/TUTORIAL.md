@@ -2,8 +2,8 @@
 
 A step-by-step walkthrough you can do from zero. Every manifest is explained line by line, and every
 command says what it does and what you should see. Homework solutions are in
-[`HOMEWORK-ANSWERS.md`](HOMEWORK-ANSWERS.md). My reference notes are in [`LEARNING.md`](LEARNING.md).
-The PowerShell `ch` helper used everywhere is [`ch.ps1`](ch.ps1).
+[`HOMEWORK-ANSWERS.md`](HOMEWORK-ANSWERS.md) (still written for PowerShell; `ch.cmd` here does what
+its `ch` does). My reference notes are in [`LEARNING.md`](LEARNING.md).
 
 ## Purpose
 
@@ -25,22 +25,28 @@ What you'll be able to do:
 - query logs and spans in ClickHouse: recent logs, errors per service, p50/p95/p99, one trace's tree
 - break the pipeline on purpose and find the cause in the collector's log
 
-**Checked on 2026-12-11** on Windows 10 + Docker Desktop (8 GB, 4 CPUs), kind cluster
-`kind-ai-ops-training`. **Honest status:** the cluster was shared with other work today, so **nothing
-from this day was installed on it**, and a local Docker rehearsal of the pipeline (ClickHouse +
-collector + shop in plain containers) was **stopped because the machine ran out of memory**, so it
-produced no results. What I did run: `helm template` (renders locally, installs nothing) of
-`open-telemetry/opentelemetry-collector` **0.178.2** with `otel-gateway-values.yaml`: it brings
-collector **0.163.2** and the rendered configuration shown in Step 3 is real. I also checked that
-every `.sql` file is plain ASCII (safe to pipe from PowerShell 5.1). **Every other output below is
-marked expected (not run)**: what the course and the tools say you should see. Column names and
-status spellings depend on the exporter version: the course itself says "trust `DESCRIBE` over this
-course", and so do I.
-
-**All commands are for Windows PowerShell 5.1** (the `PS C:\...>` prompt). Run them from the repo root
+**All commands are for the Windows Command Prompt (`cmd.exe`).** No PowerShell, no Git Bash. Open
+it with **Start → type `cmd` → Command Prompt**. Run commands from the repo root
 (`C:\Workspace\aiops-training`) unless a step says `cd` somewhere else.
 
-**Time:** about 3 hours. **Cost:** nothing.
+**Checked on 2026-12-17** on Windows 10 + Docker Desktop (WSL limit 6 GB), kind cluster
+`kind-ai-ops-training`, in `cmd.exe`. **Run for real, outputs below are real:** every step, 1 to 10:
+the Secret, ClickHouse 24.8, the gateway (chart 0.178.2 → collector 0.163.2), telemetrygen, the
+shop built and loaded into kind, traffic, all eight `.sql` files, one request followed end to end
+across two services, ClickHouse scaled to zero and back **with no data lost**, and the clean-up.
+
+**Two problems in the course files, found and fixed (fixed copies in this folder):**
+
+- **telemetrygen's Job fails**: its `logs` container exits with *`Error: unknown flag: --service`*
+  (telemetrygen v0.115.0's `logs` command has no such flag), so the Job ends `Failed` and
+  `kubectl wait` times out. Fix: [`telemetrygen-job.yaml`](telemetrygen-job.yaml) (Step 4).
+- **The shop pods crash at start** with *`ModuleNotFoundError: No module named 'pkg_resources'`*:
+  `opentelemetry-instrumentation 0.48b0` needs `pkg_resources`, which today's `setuptools` (84, in
+  `python:3.12-slim`) no longer has. Fix: [`shop.Dockerfile`](shop.Dockerfile) pins
+  `setuptools<81`, built from the course's own `shop` folder (Step 6).
+
+**Time:** about 3 hours (on my laptop the three images took ~7 minutes each to download).
+**Cost:** nothing.
 
 ---
 
@@ -68,7 +74,7 @@ course", and so do I.
 # Part A: Before you start
 
 - The cluster `kind-ai-ops-training` with **Traefik** on host port 8080 (Day 7).
-- `kubectl`, `helm`, `kind`, `docker` (`Get-Command kubectl, helm, kind, docker`).
+- `kubectl`, `helm`, `kind`, `docker` (`where kubectl helm kind docker` shows where each one is).
 - `curl.exe` (ships with Windows 10).
 
 ## A1. Memory: what today adds, and what to switch off first
@@ -80,28 +86,52 @@ course", and so do I.
 | `shop-frontend` + `shop-backend` | 96 Mi → 256 Mi each |
 | telemetrygen Job (Step 4, a minute) | small |
 
-Expect roughly **0.8 to 1.5 GB more in use**. With Forgejo and its runner already running on ~8 GB,
-switch off first:
+I measured the kind node going from **2.9 GB to 3.7 GB** with everything of today running (next to
+Forgejo, its runner, Nexus, OPA and Day 16's OpenBao). If your machine is tight, switch off first:
 
-```powershell
-kubectl -n platform scale deploy/forgejo-runner --replicas=0   # the Day 10 runner + Docker-in-Docker (up to 2 Gi)
-kubectl -n platform get deploy                                 # nexus should already be 0/0
-kubectl -n apps get deploy                                     # the Day 7 hello apps: scale to 0 if tight
-docker stats --no-stream                                       # the kind node's MEM USAGE = your whole cluster
+```bat
+kubectl -n platform scale deploy/forgejo-runner --replicas=0
+kubectl -n platform scale deploy/nexus --replicas=0
+kubectl -n apps get deploy
+docker stats --no-stream
 ```
+
+- the first line stops the Day 10 runner + Docker-in-Docker (up to 2 Gi);
+- the second stops Nexus (Day 13; ~1 Gi);
+- the third lists the Day 7 hello apps (scale them to 0 if they're running);
+- `docker stats`: the kind node's `MEM USAGE` is your whole cluster.
 
 (Undo any of them later with `--replicas=1`.)
 
-## A2. PowerShell rules for this day
+## A2. The helpers in `heyjobs-labs\day17\cmd`
+
+Put the folder on `PATH` **once per Command Prompt window**:
+
+```bat
+cd /d C:\Workspace\aiops-training
+set PATH=%PATH%;C:\Workspace\aiops-training\heyjobs-labs\day17\cmd
+```
+
+| File | What it does |
+|---|---|
+| [`new-ch-secret.cmd`](cmd/new-ch-secret.cmd) | creates the Secret `clickhouse-credentials` with a random 36-character password, **printing nothing** (Step 1) |
+| [`ch.cmd`](cmd/ch.cmd) | the course's `ch` alias: sends SQL to `clickhouse-client` in the pod (Step 2) |
+
+## A3. Command Prompt rules for this day
 
 | # | Rule | Why |
 |---|---|---|
-| 1 | `$NAME = value`, never `NAME=$(...)` | Bash syntax gives *"The term 'NAME=...' is not recognized"* |
-| 2 | **`curl.exe`**, never `curl` | `curl` is `Invoke-WebRequest` in Windows PowerShell |
-| 3 | Never pass SQL, JSON or jq filters **with `"` inside** as a program argument | Windows PowerShell 5.1 strips inner double quotes. That's why `ch` sends SQL on **stdin** |
-| 4 | `cat file \| ch` → `Get-Content file \| ch`; `ch < file` → `Get-Content file \| ch`; `grep` → `Select-String`; `tail -n 4` → `Select-Object -Last 4` | no `<` redirect in PowerShell |
-| 5 | Decode Kubernetes secrets with `[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(...))` | there's no `base64 -d` |
-| 6 | Long lines continue with a **backtick** at the very end | Bash uses `\` |
+| 1 | `set NAME=value` (no spaces around `=`), read with `%NAME%`; `set NAME=` removes it | Bash's `NAME=$(...)` doesn't exist |
+| 2 | Catch a command's output with `for /f %t in ('COMMAND') do @set NAME=%t` | Bash's `NAME=$(COMMAND)`. `@` stops cmd from echoing the `set` line. In a `.cmd` file: `%%t` |
+| 3 | **Double quotes around the whole SQL**, single quotes for SQL strings: `ch "... WHERE ServiceName = 'shop-frontend'"` | cmd passes `'...'` through literally, and ClickHouse strings *are* single-quoted |
+| 4 | `cat file.sql \| ch` → `ch < file.sql` | `<` feeds a file to stdin; `type file.sql \| ch` works too |
+| 5 | `grep A\|B` → `findstr "A B"` (A **or** B); a phrase with a space → `findstr /c:"Exporting failed"`; `/i` = ignore case | no `grep` in cmd |
+| 6 | `for i in $(seq 50); do ...; done` → `for /l %i in (1,1,50) do @...` | `(start,step,end)`; `@` = don't echo each command |
+| 7 | `sleep 15` → `ping -n 16 127.0.0.1 > nul` (or `timeout /t 15` when typing) | `ping -n N` waits about N−1 seconds |
+| 8 | `tail -n 4` → `kubectl logs ... --tail=20` (let kubectl cut) | no `tail` in cmd |
+| 9 | `base64 -d` → `-o go-template="{{.data.KEY \| base64decode}}"` | kubectl decodes it itself |
+| 10 | A `%` typed at the prompt is fine (`-w "%{http_code}"`); **in a `.cmd` file write `%%`** | in batch files `%` starts a variable |
+| 11 | Long lines continue with `^` at the very end | Bash uses `\` |
 
 ---
 
@@ -145,7 +175,7 @@ A **column store**: each column is stored and compressed separately, so "p95 of 
 million spans" reads one column, fast. You talk to it with SQL. Tables here use the `MergeTree`
 engine with a **TTL** (time to live): rows older than the TTL are deleted in the background. Maps
 such as `LogAttributes` or `ResourceAttributes` hold the free-form key/value fields; read one key with
-`LogAttributes['customer']`.
+`LogAttributes['path']`.
 
 ---
 
@@ -153,37 +183,54 @@ such as `LogAttributes` or `ResourceAttributes` hold the free-form key/value fie
 
 ## Step 1. ClickHouse
 
-The password must exist **before** ClickHouse starts, and must never be in git. Generate one and
-create the Secret:
+The password must exist **before** ClickHouse starts, and must never be in git. Put the helpers on
+`PATH` (Part A2), then:
 
-```powershell
-cd C:\Workspace\aiops-training
+```bat
 kubectl create namespace observability --dry-run=client -o yaml | kubectl apply -f -
-$b = New-Object byte[] 18
-[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
-$CH_PW = -join ($b | ForEach-Object { $_.ToString('x2') })       # 36 random hex characters
-kubectl -n observability create secret generic clickhouse-credentials --from-literal=password=$CH_PW
-Remove-Variable CH_PW, b                                        # forget it in this window; it's in the Secret
+new-ch-secret
+kubectl -n observability get secret clickhouse-credentials
 ```
 
-| Line | Bash equivalent | What it does |
+Output (real):
+
+```
+namespace/observability created
+secret/clickhouse-credentials created
+NAME                     TYPE     DATA   AGE
+clickhouse-credentials   Opaque   1      1s
+```
+
+| Line | What it does |
+|---|---|
+| `kubectl create namespace X --dry-run=client -o yaml \| kubectl apply -f -` | "create if missing": `create` only prints the YAML, `apply` creates or leaves it. Safe to re-run |
+| `new-ch-secret` | [`new-ch-secret.cmd`](cmd/new-ch-secret.cmd), below |
+| `get secret` | shows the Secret exists and has one key (`DATA 1`), without its value |
+
+What `new-ch-secret.cmd` does:
+
+```bat
+for /f %%p in ('docker exec ai-ops-training-control-plane sh -c "head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n'"') do set "CH_PW=%%p"
+kubectl -n observability create secret generic clickhouse-credentials --from-literal=password=%CH_PW%
+set "CH_PW="
+```
+
+| Piece | Bash equivalent | What it does |
 |---|---|---|
-| `kubectl create namespace X --dry-run=client -o yaml \| kubectl apply -f -` | same | "create if missing": `create` only prints the YAML, `apply` creates or leaves it. Safe to re-run |
-| `New-Object byte[] 18` + `RandomNumberGenerator ... GetBytes($b)` | `tr -dc ... < /dev/urandom` | 18 cryptographically random bytes |
-| `-join ($b \| ForEach-Object { $_.ToString('x2') })` | `head -c 24` | each byte as two hex digits, joined: letters and digits only, so no quoting trouble anywhere |
+| `docker exec ai-ops-training-control-plane sh -c "..."` | (none needed) | run a shell command in the kind node container, which is always there and has Linux tools. cmd has no good random source of its own (`%RANDOM%` is not for passwords) |
+| `head -c 18 /dev/urandom \| od -An -tx1 \| tr -d ' \n'` | the course's `openssl rand -hex 18` | 18 cryptographically random bytes, printed as 36 hex characters: letters and digits only, so no quoting trouble anywhere |
+| `for /f %%p in ('...') do set "CH_PW=%%p"` | `CH_PW=$(...)` | catch that output in a variable, never printed |
 | `create secret generic NAME --from-literal=password=...` | same | a Secret with one key, `password` |
-| `Remove-Variable` | `unset` | the value stays only in the cluster |
+| `set "CH_PW="` + `setlocal` at the top | `unset` | the value stays only in the cluster |
 
-You'll never type this password: the `ch` helper (Step 2) uses it **inside** the pod. If you ever
-need it on your machine:
+You'll never type this password: `ch` (Step 2) uses it **inside** the pod. If you ever need it on
+your machine (Secrets store values base64-encoded; kubectl can decode):
 
-```powershell
-[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((kubectl -n observability get secret clickhouse-credentials -o jsonpath='{.data.password}')))
+```bat
+kubectl -n observability get secret clickhouse-credentials -o go-template="{{.data.password | base64decode}}"
 ```
 
-(Secrets store values base64-encoded; that line is PowerShell's `| base64 -d`.)
-
-File: `day-17-observability/observability/clickhouse.yaml`
+File: `day-17-observability\observability\clickhouse.yaml`
 
 ```yaml
 kind: Namespace
@@ -225,61 +272,79 @@ spec:
       spec: {accessModes: ["ReadWriteOnce"], resources: {requests: {storage: 5Gi}}}
 ```
 
-```powershell
+```bat
 kubectl apply -f day-17-observability\observability\clickhouse.yaml
-kubectl -n observability rollout status statefulset/clickhouse --timeout=300s
+kubectl -n observability rollout status statefulset/clickhouse --timeout=600s
 ```
 
-Expected (the course's output):
+Output (real):
 
 ```
-namespace/observability unchanged
+namespace/observability configured
 service/clickhouse created
 statefulset.apps/clickhouse created
+Waiting for 1 pods to be ready...
 partitioned roll out complete: 1 new pods have been updated...
 ```
 
-The first start pulls a ~300 MB image; give it a few minutes.
+- **`--timeout=600s`, not the lesson's 300 s.** The image download (~180 MB) took **7 minutes** on my
+  laptop, so with 300 s I got `error: timed out waiting for the condition` while the pod was still
+  `ContainerCreating`. If that happens to you, it's not broken: check with
+  `kubectl -n observability describe pod clickhouse-0` (the Events say `Pulling image`) and run the
+  `rollout status` line again.
+- `RESTARTS 1` on `clickhouse-0` afterwards is normal on a slow machine: the liveness probe
+  (`initialDelaySeconds: 30`) killed it once while its first start was still creating the database.
+  It recovered by itself.
 
 ## Step 2. The `ch` helper
 
-The course runs SQL with a Bash alias, `cat file.sql | ch`. In PowerShell use the function in
-[`ch.ps1`](ch.ps1). Load it once per window (the leading `. ` = **dot-source**: keep the function
-after the script finishes):
+The course runs SQL with a Bash alias, `cat file.sql | ch`. In cmd it's
+[`ch.cmd`](cmd/ch.cmd), on `PATH` since Part A2:
 
-```powershell
-. C:\Workspace\aiops-training\heyjobs-labs\day17\ch.ps1
-ch 'SELECT version()'
-#  expected: a one-cell table with 24.8.x
+```bat
+ch "SELECT version()"
 ```
 
-What it does, in one line: pipes your SQL into
-`kubectl -n observability exec -i clickhouse-0 -- sh -c "exec clickhouse-client --user otel --password $CLICKHOUSE_PASSWORD --database otel --multiquery --format PrettyCompactMonoBlock --output_format_pretty_grid_charset=ASCII"`.
+```
+   +-version()--+
+1. | 24.8.14.39 |
+   +------------+
+```
+
+What it runs, in one line:
+`kubectl -n observability exec -i clickhouse-0 -c clickhouse -- sh -c "exec clickhouse-client --user otel --password $CLICKHOUSE_PASSWORD --database otel --multiquery --format PrettyCompactMonoBlock --output_format_pretty_grid_charset=ASCII"`,
+with your SQL on its **stdin**.
 
 | Piece | Why |
 |---|---|
-| SQL on **stdin** (`$sql \| kubectl exec -i ...`) | PowerShell never passes it as an argument, so its quotes survive (rule 3) |
-| `sh -c "... $CLICKHOUSE_PASSWORD ..."` with a backtick before `$` in the .ps1 | PowerShell leaves `$CLICKHOUSE_PASSWORD` alone; the shell **inside the pod** expands it from the env var the StatefulSet set. The password never touches your laptop |
+| SQL on **stdin** | with `ch < file.sql` the file goes straight in; with `ch "SQL"` the script first writes the SQL to a temporary file and feeds that. Either way the SQL is never a program argument, so `>`, `<`, `\|`, `&` and `!=` in it are safe (I tested all of them) |
+| `sh -c "... $CLICKHOUSE_PASSWORD ..."` | cmd leaves `$` alone; the shell **inside the pod** expands it from the env var the StatefulSet set. The password never touches your laptop |
 | `--multiquery` | a file may hold several statements separated by `;` |
 | `--format PrettyCompactMonoBlock` | a readable table. Without it, non-interactive output is tab-separated |
-| `--output_format_pretty_grid_charset=ASCII` | draw the table with `+ - \|`: the default Unicode box lines come out garbled in a Windows console |
-| `-Param @{ trace_id = $T }` | becomes `--param_trace_id=...` for queries with `{trace_id:String}` |
-| `-Format Vertical` | one column per line: good for `SELECT *` |
+| `--output_format_pretty_grid_charset=ASCII` | draw the table with `+ - \|`: the default Unicode box lines can come out garbled in a Windows console |
+| `--param NAME VALUE` (ch option) | becomes `--param_NAME=VALUE` for queries with `{NAME:String}`. Two separate words because cmd splits batch arguments at `=` |
+| `--format F` (ch option) | e.g. `Vertical` (one column per line, good for `SELECT *`) or `TabSeparated` (just the values) |
 
 Usage:
 
-```powershell
-ch 'SHOW TABLES FROM otel'                                                   # a query (single quotes around it)
-Get-Content day-17-observability\observability\queries\02-recent-logs.sql | ch   # a file
-ch "SELECT count() FROM otel.otel_logs WHERE ServiceName = 'shop-frontend'"      # single quotes INSIDE: use double outside
+```bat
+ch "SHOW TABLES FROM otel"
+ch < day-17-observability\observability\queries\02-recent-logs.sql
+ch "SELECT count() FROM otel.otel_logs WHERE ServiceName = 'shop-frontend'"
+ch --format Vertical "SELECT 1 AS one, 'two' AS two"
 ```
 
-> If loading it says *"running scripts is disabled on this system"*:
-> `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, once.
+- line 1: a query, in double quotes;
+- line 2: a file;
+- line 3: single quotes **inside** for SQL strings;
+- line 4: one column per line.
+
+`ch` passes `clickhouse-client`'s exit code on: a bad query prints ClickHouse's error (e.g.
+`Code: 62. DB::Exception: Syntax error ...`) and `echo %ERRORLEVEL%` shows `62`.
 
 ## Step 3. The gateway collector
 
-File: `day-17-observability/observability/otel-gateway-values.yaml`
+File: `day-17-observability\observability\otel-gateway-values.yaml`
 
 ```yaml
 mode: deployment                 # a normal Deployment (Day 18 adds a DaemonSet "agent")
@@ -342,41 +407,66 @@ config:                          # the collector's own config: receivers → pro
 (The real file writes each pipeline on several lines; the content is the same.) `memory_limiter` is
 first in the list on purpose: it should refuse data before anything else spends memory on it.
 
-```powershell
+```bat
 helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
-helm repo update
-helm show values open-telemetry/opentelemetry-collector --version 0.178.2 | Select-String '^(mode|image|fullnameOverride|extraEnvs|config):'
-helm upgrade --install otel-gateway open-telemetry/opentelemetry-collector --version 0.178.2 -n observability `
+helm repo update open-telemetry
+helm show values open-telemetry/opentelemetry-collector --version 0.178.2 | findstr /r "^mode: ^image: ^fullnameOverride: ^extraEnvs: ^config:"
+helm upgrade --install otel-gateway open-telemetry/opentelemetry-collector --version 0.178.2 -n observability ^
   -f day-17-observability\observability\otel-gateway-values.yaml
-kubectl -n observability rollout status deploy/otel-gateway --timeout=180s
+kubectl -n observability rollout status deploy/otel-gateway --timeout=600s
+kubectl -n observability get pods
+```
+
+Output (real, shortened):
+
+```
+fullnameOverride: ""
+mode: ""
+config:
+image:
+extraEnvs: []
+Release "otel-gateway" does not exist. Installing it now.
+NAME: otel-gateway
+NAMESPACE: observability
+STATUS: deployed
+...
+deployment "otel-gateway" successfully rolled out
+NAME                            READY   STATUS    RESTARTS      AGE
+clickhouse-0                    1/1     Running   1 (13m ago)   22m
+otel-gateway-69d67b6d44-txh2n   1/1     Running   1 (24s ago)   8m7s
 ```
 
 | Piece | Meaning |
 |---|---|
-| `helm show values CHART --version V \| Select-String '^(mode\|image\|...):'` | list the chart's top-level keys you're about to override, with their defaults (Bash: `grep -n -E`) |
-| `helm upgrade --install REL CHART --version V -n NS -f FILE` | install or upgrade release `otel-gateway`, pinned to chart 0.178.2 |
+| `helm show values CHART --version V \| findstr /r "^mode: ^image: ..."` | the chart's top-level keys you're about to override, with their defaults. `/r` = regular expressions, `^` = start of line, spaces separate alternatives (Bash: `grep -E '^(mode\|image\|...):'`). The chart's defaults are empty (`mode: ""`): our values file must set them |
+| `helm upgrade --install REL CHART --version V -n NS -f FILE` | install or upgrade release `otel-gateway`, pinned to chart 0.178.2 (→ image `otel/opentelemetry-collector-contrib:0.163.2`) |
+| `--timeout=600s` | the image download took 7 minutes here too |
 
-Expected (the course's output):
+Chart 0.178.2 creates ServiceAccount, ConfigMap, Service and Deployment, all named `otel-gateway`.
+Beyond the config above, it adds a `health_check` extension on port 13133 (the pod's probes use it)
+and the collector's own metrics on port 8888.
 
-```
-Release "otel-gateway" does not exist. Installing it now.
-NAME: otel-gateway
-STATUS: deployed
-deployment "otel-gateway" successfully rolled out
-```
-
-**What I verified** (`helm template` with this file, 2026-12-11): chart 0.178.2 runs image
-`otel/opentelemetry-collector-contrib:0.163.2`, creates ServiceAccount, ConfigMap, Service and
-Deployment all named `otel-gateway`, and the rendered config is exactly the one above plus two things
-the chart adds itself: a `health_check` extension on port 13133 (the pod's probes use it) and the
-collector's own metrics on port 8888.
+Again `RESTARTS 1`: the liveness probe on port 13133 killed the collector once during its slow
+first start (`kubectl -n observability get events` shows *"failed liveness probe, will be
+restarted"*). It recovered by itself.
 
 ## Step 4. Prove the pipeline with telemetrygen
 
 Before any real app: send synthetic data and see it arrive. That way, if the shop later shows
 nothing, you know the pipeline itself works.
 
-File: `day-17-observability/observability/telemetrygen-job.yaml`
+**Use the fixed copy [`heyjobs-labs\day17\telemetrygen-job.yaml`](telemetrygen-job.yaml), not the
+course file.** With the course file I got:
+
+```
+error: timed out waiting for the condition on jobs/telemetrygen
+```
+
+and `kubectl -n observability logs POD -c logs` showed **`Error: unknown flag: --service`**:
+telemetrygen v0.115.0 knows `--service` for `traces` but not for `logs`. The `logs` container
+failed, so the Job failed (twice, `backoffLimit: 1`), even though the `traces` container had sent its
+spans. My copy changes only that line: the service name goes in as a **resource attribute**,
+which is what `--service` does for traces anyway.
 
 ```yaml
 kind: Job                                   # runs to completion once
@@ -396,44 +486,84 @@ spec:
         - name: logs
           image: ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:v0.115.0
           args: ["logs", "--otlp-endpoint", "otel-gateway.observability:4317", "--otlp-insecure",
-                 "--service", "telemetrygen", "--logs", "20", "--body", "hello from telemetrygen"]
+                 "--otlp-attributes", "service.name=\"telemetrygen\"", "--logs", "20", "--body", "hello from telemetrygen"]
+                 # FIXED: --otlp-attributes service.name="telemetrygen" instead of --service telemetrygen
 ```
 
-```powershell
-kubectl apply -f day-17-observability\observability\telemetrygen-job.yaml
-kubectl -n observability wait --for=condition=complete job/telemetrygen --timeout=120s
-kubectl -n observability logs deploy/otel-gateway | Select-String 'Traces|Logs' | Select-Object -Last 4
+```bat
+kubectl apply -f heyjobs-labs\day17\telemetrygen-job.yaml
+kubectl -n observability wait --for=condition=complete job/telemetrygen --timeout=300s
+kubectl -n observability logs deploy/otel-gateway --tail=20 | findstr "Traces Logs"
+```
+
+Output (real; each log line is long, shortened here):
+
+```
+job.batch/telemetrygen created
+job.batch/telemetrygen condition met
+2026-12-18T03:24:27.983Z  info  Traces  {"resource": {...}, "otelcol.component.id": "debug", ..., "resource spans": 1, "spans": 60}
+2026-12-18T03:24:30.947Z  info  Logs    {"resource": {...}, "otelcol.component.id": "debug", ..., "resource logs": 20, "log records": 20}
 ```
 
 | Piece | Meaning |
 |---|---|
 | `kubectl wait --for=condition=complete job/X` | block until the Job succeeded (or the timeout) |
-| `\| Select-String 'Traces\|Logs' \| Select-Object -Last 4` | the debug exporter's summary lines, last four (Bash: `grep -E ... \| tail -n 4`) |
+| `--tail=20 \| findstr "Traces Logs"` | the debug exporter's summary lines among the last 20 (Bash: `grep -E 'Traces\|Logs' \| tail -n 4`). In `findstr`, a space means **or** |
 
-Expected (not run), lines like:
-
-```
-... info  Traces  {"otelcol.component.kind": "exporter", "otelcol.component.id": "debug", ..., "resource spans": 1, "spans": 60}
-... info  Logs    {"otelcol.component.kind": "exporter", "otelcol.component.id": "debug", ..., "resource logs": 1, "log records": 20}
-```
+If you ran the course file first, delete that Job before applying mine:
+`kubectl -n observability delete job telemetrygen`.
 
 20 traces × (1 root + 2 children) = **60 spans**. Now the store:
 
-```powershell
-Get-Content day-17-observability\observability\queries\01-tables-and-schema.sql | ch
+```bat
+ch < day-17-observability\observability\queries\01-tables-and-schema.sql
 ch "SELECT ServiceName, count() FROM otel.otel_traces GROUP BY ServiceName"
-#  telemetrygen   60          ← expected
+ch "SELECT ServiceName, count() FROM otel.otel_logs GROUP BY ServiceName"
 ```
 
+Output (real; the two `DESCRIBE` tables shortened):
+
+```
+   +-name-------------------------------+
+1. | otel_logs                          |
+2. | otel_metrics_exponential_histogram |
+3. | otel_metrics_gauge                 |
+4. | otel_metrics_histogram             |
+5. | otel_metrics_sum                   |
+6. | otel_metrics_summary               |
+7. | otel_traces                        |
+8. | otel_traces_trace_id_ts            |
+9. | otel_traces_trace_id_ts_mv         |
+   +------------------------------------+
+    +-name---------------+-type-----------------------------------+-...
+ 1. | Timestamp          | DateTime64(9)                          |
+ 2. | TraceId            | String                                 |
+ ...
+   +-ServiceName--+-count()-+
+1. | telemetrygen |     180 |
+   +--------------+---------+
+   +-ServiceName--+-count()-+
+1. | telemetrygen |      20 |
+   +--------------+---------+
+```
+
+**180, not 60**, because the course Job had run twice before mine: each time its `traces` container
+succeeded (60 spans) and only `logs` failed. 3 × 60 = 180. With only my Job you get 60.
+
 `01-tables-and-schema.sql` runs `SHOW TABLES FROM otel` and `DESCRIBE` on both tables. **Read the
-`DESCRIBE` output once**: the column names (`Timestamp`, `TraceId`, `SpanId`, `ParentSpanId`,
-`ServiceName`, `SpanName`, `SpanKind`, `Duration`, `StatusCode`, `SpanAttributes`, ... for traces;
-`Timestamp`, `TraceId`, `SeverityText`, `Body`, `LogAttributes`, `ResourceAttributes`, ... for logs)
-come from **your** exporter version. All queries in the course assume them.
+`DESCRIBE` output once.** The column names come from **your** exporter version, and all queries in
+the course assume them:
+
+- traces: `Timestamp`, `TraceId`, `SpanId`, `ParentSpanId`, `ServiceName`, `SpanName`, `SpanKind`,
+  `Duration`, `StatusCode`, `SpanAttributes`, ...
+- logs: `Timestamp`, `TraceId`, `SeverityText`, `Body`, `LogAttributes`, `ResourceAttributes`, ...
+
+Collector 0.163.2 also adds `EventName` and a few `__otel_materialized_k8s.*` columns to the logs
+table.
 
 ## Step 5. The shop app, file by file
 
-Folder: `day-17-observability/observability/shop/`. One image, deployed **twice**: as
+Folder: `day-17-observability\observability\shop\`. One image, deployed **twice**: as
 `shop-frontend` (which calls the backend) and `shop-backend`.
 
 **`requirements.txt`**: Flask, gunicorn, requests, and the OpenTelemetry pieces, all pinned:
@@ -441,7 +571,7 @@ Folder: `day-17-observability/observability/shop/`. One image, deployed **twice*
 HTTP to port 4318), `opentelemetry-instrumentation-flask` and `-requests` (0.48b0: create spans
 automatically for every incoming Flask request and every outgoing `requests` call).
 
-**`Dockerfile`**:
+**`Dockerfile`** (the course's; Step 6 uses my fixed copy, which adds one thing):
 
 ```dockerfile
 FROM python:3.12-slim
@@ -519,7 +649,7 @@ The endpoints:
 | Path | What | Use |
 |---|---|---|
 | `/hello`, `/` | greeting | cheap traffic |
-| `/healthz` | `{"status":"ok"}`, **not logged** | the readiness probe |
+| `/healthz` | `{"status":"ok"}`, **not logged** (but it is traced: you'll see `GET /healthz` spans) | the readiness probe |
 | `/checkout` | frontend: calls backend `/price`, then answers | a **2-service trace** |
 | `/price` | backend: sleeps 5–30 ms, returns a price | |
 | `/flaky?rate=0.3` | HTTP 500 for ~30% of calls, logs `injected failure in flaky` at ERROR | errors on demand |
@@ -531,7 +661,7 @@ Environment variables `INJECT_ERROR_RATE` (0..1) and `INJECT_LATENCY_MS` add fai
 
 ## Step 6. Build, load, deploy the shop
 
-File: `day-17-observability/observability/shop.yaml` (one of the two Deployments; the other is the same
+File: `day-17-observability\observability\shop.yaml` (one of the two Deployments; the other is the same
 with `shop-backend` and no `BACKEND_URL`):
 
 ```yaml
@@ -560,81 +690,189 @@ spec:
 # + Ingress: host shop.localhost → shop-frontend
 ```
 
-`shop.yaml` also contains `kind: Namespace` `apps`: harmless, the namespace already exists (Day 7).
+`shop.yaml` also contains `kind: Namespace` `apps`: harmless when applying (the namespace already
+exists, Day 7), dangerous when deleting (Part D).
 
-```powershell
-cd day-17-observability\observability
-docker build -t shop-observability:1.0 shop
+**Build with my fixed Dockerfile.** With the course's, both pods went `Error` / `CrashLoopBackOff`
+and `kubectl -n apps logs POD` ended with:
+
+```
+  File "/usr/local/lib/python3.12/site-packages/opentelemetry/instrumentation/dependencies.py", line 4, in <module>
+    from pkg_resources import (
+ModuleNotFoundError: No module named 'pkg_resources'
+[ERROR] Reason: Worker failed to boot.
+```
+
+`opentelemetry-instrumentation 0.48b0` imports `pkg_resources`, which belongs to `setuptools`; the
+`python:3.12-slim` image now installs setuptools **84.2.1**, which no longer contains it.
+[`shop.Dockerfile`](shop.Dockerfile) is the course Dockerfile with one change:
+
+```dockerfile
+RUN pip install --no-cache-dir -r requirements.txt "setuptools<81"
+```
+
+It builds from the course's own `shop` folder (`-f` = which Dockerfile, the last argument = which
+folder's files), so nothing in the course is copied or changed:
+
+```bat
+docker build -f heyjobs-labs\day17\shop.Dockerfile -t shop-observability:1.0 day-17-observability\observability\shop
 kind load docker-image shop-observability:1.0 --name ai-ops-training
-kubectl apply -f shop.yaml
-kubectl -n apps rollout status deploy/shop-backend --timeout=180s
-kubectl -n apps rollout status deploy/shop-frontend --timeout=180s
-cd C:\Workspace\aiops-training
+kubectl apply -f day-17-observability\observability\shop.yaml
+kubectl -n apps rollout status deploy/shop-backend --timeout=300s
+kubectl -n apps rollout status deploy/shop-frontend --timeout=300s
+curl.exe -s http://shop.localhost:8080/checkout
+```
+
+Output (real; build output left out):
+
+```
+Image: "shop-observability:1.0" with ID "sha256:dde9aa2a..." not yet present on node "ai-ops-training-control-plane", loading...
+namespace/apps configured
+deployment.apps/shop-backend created
+service/shop-backend created
+deployment.apps/shop-frontend created
+service/shop-frontend created
+ingress.networking.k8s.io/shop created
+deployment "shop-backend" successfully rolled out
+deployment "shop-frontend" successfully rolled out
+{"order":"ok","pod":"shop-frontend-556f5d9b46-9q5tr","price":{"item":"widget","pod":"shop-backend-6bfd7b4f56-zztkt","price":36.66}}
 ```
 
 | Line | What it does |
 |---|---|
-| `docker build -t NAME:TAG shop` | build the image from the `shop` folder's Dockerfile |
+| `docker build -f FILE -t NAME:TAG FOLDER` | build the image from `FILE`, with `FOLDER`'s files available to `COPY` |
 | `kind load docker-image NAME:TAG --name ai-ops-training` | copy the image from your Docker into the kind node (the node has its own image store) |
 | two `rollout status` lines | wait for each Deployment (the course gives both on one line; one per line is the safe form) |
+| `curl.exe -s .../checkout` | one order: the frontend answered **and** reached the backend |
 
-```powershell
-curl.exe -s http://shop.localhost:8080/checkout
-#  {"order":"ok","pod":"shop-frontend-...","price":{"item":"widget","pod":"shop-backend-...","price":23.41}}   ← expected
-```
+If you built with the course Dockerfile first: build with mine, `kind load` again, then
+`kubectl -n apps rollout restart deploy/shop-backend deploy/shop-frontend` (same tag, so the pods
+must be restarted to pick up the new image).
 
 ## Step 7. Make traffic
 
-```powershell
-1..50 | ForEach-Object { curl.exe -s -o NUL http://shop.localhost:8080/checkout }
-1..20 | ForEach-Object { curl.exe -s -o NUL "http://shop.localhost:8080/flaky?rate=0.5" }
-1..5  | ForEach-Object { curl.exe -s -o NUL "http://shop.localhost:8080/slow?ms=600" }
+```bat
+for /l %i in (1,1,50) do @curl.exe -s -o NUL http://shop.localhost:8080/checkout
+for /l %i in (1,1,20) do @curl.exe -s -o NUL "http://shop.localhost:8080/flaky?rate=0.5"
+for /l %i in (1,1,5) do @curl.exe -s -o NUL "http://shop.localhost:8080/slow?ms=600"
 ```
 
 | Piece | Meaning |
 |---|---|
-| `1..50 \| ForEach-Object { ... }` | run the block 50 times (Bash: `for i in $(seq 50); do ...; done`) |
+| `for /l %i in (1,1,50) do ...` | run the command 50 times: from 1, step 1, to 50 (Bash: `for i in $(seq 50); do ...; done`) |
+| `@curl.exe` | `@` = don't echo each of the 50 commands |
 | `-o NUL` | throw the body away (`NUL` = Windows' `/dev/null`) |
 | quotes around URLs with `?` | keeps the URL one piece |
 
-Wait ~10 s (the SDK batches, then the gateway batches for up to 5 s), then check stdout and the store:
+Wait ~15 s (the SDK batches, then the gateway batches for up to 5 s), then check stdout and the
+store:
 
-```powershell
+```bat
 kubectl -n apps logs deploy/shop-frontend --tail=3
-#  {"ts": "...", "level": "INFO", "service": "shop-frontend", "message": "request", "trace_id": "4bf9...", "span_id": "00f0...", "path": "/checkout", "status": 200, "duration_ms": 21.3}
 ch "SELECT ServiceName, count() FROM otel.otel_logs GROUP BY ServiceName"
 ```
 
+Output (real; one stdout line shown):
+
+```
+{"ts": "2026-12-18T03:44:01+0000", "level": "INFO", "service": "shop-frontend", "message": "request", "trace_id": "9d4a04188afbe8568afcd46e77a31305", "span_id": "23de9c60342bb882", "path": "/slow", "status": 200, "duration_ms": 601.7}
+   +-ServiceName---+-count()-+
+1. | shop-frontend |      88 |
+2. | telemetrygen  |      20 |
+3. | shop-backend  |      51 |
+   +---------------+---------+
+```
+
+(Frontend: 51 `/checkout` + 20 `/flaky` + 5 `/slow` request lines, plus one extra
+`injected failure in flaky` line per failure. Backend: one `/price` line per checkout.)
+
 ## Step 8. Ask questions with SQL
 
-```powershell
-$Q = 'day-17-observability\observability\queries'
-Get-Content $Q\02-recent-logs.sql | ch              # newest 20 log lines, any service
-Get-Content $Q\03-errors-by-service.sql | ch        # ERROR logs per service, last 15 min
-Get-Content $Q\05-span-latency-by-service.sql | ch  # count, p50/p95/p99 per service + span name
-Get-Content $Q\06-slowest-traces.sql | ch           # the 10 slowest root spans: pick a TraceId
-Get-Content $Q\08-failed-spans.sql | ch             # which StatusCode spellings exist, then failures per span
+```bat
+set Q=day-17-observability\observability\queries
+ch < %Q%\02-recent-logs.sql
+ch < %Q%\03-errors-by-service.sql
+ch < %Q%\05-span-latency-by-service.sql
+ch < %Q%\06-slowest-traces.sql
+ch < %Q%\08-failed-spans.sql
 ```
 
-Reading `05` (expected shape, not run):
+| File | What it shows |
+|---|---|
+| `02-recent-logs.sql` | newest 20 log lines, any service |
+| `03-errors-by-service.sql` | ERROR logs per service, last 15 min |
+| `05-span-latency-by-service.sql` | count, p50/p95/p99 per service + span name |
+| `06-slowest-traces.sql` | the 10 slowest root spans: pick a TraceId |
+| `08-failed-spans.sql` | which StatusCode spellings exist, then failures per span |
+
+`set Q=...` keeps the folder in a variable; `%Q%` fills it in (Bash: `Q=...` and `$Q`).
+
+Output (real), `02` (first rows):
 
 ```
-+-ServiceName---+-SpanName-------+-spans-+-p50_ms-+-p95_ms-+-p99_ms-+
-| shop-frontend | GET /slow      |     5 |  601.2 |  603.0 |  603.4 |
-| shop-frontend | GET /checkout  |    50 |   24.0 |   41.5 |   55.0 |
-| shop-backend  | GET /price     |    50 |   19.1 |   31.2 |   33.0 |
-| shop-frontend | GET            |    50 |   21.3 |   38.0 |   50.2 |   ← the CLIENT span: frontend calling backend
-+---------------+----------------+-------+--------+--------+--------+
+    +---------------------Timestamp-+-ServiceName---+-SeverityText-+-TraceId--------------------------+-body----------------------+
+ 1. | 2026-12-18 03:44:01.364789504 | shop-frontend | INFO         | 9d4a04188afbe8568afcd46e77a31305 | request                   |
+ ...
+ 6. | 2026-12-18 03:43:56.931504896 | shop-frontend | ERROR        | e2b8cf1bfef6e52cade5cf5ea2245067 | request                   |
+ 7. | 2026-12-18 03:43:56.928824064 | shop-frontend | ERROR        | e2b8cf1bfef6e52cade5cf5ea2245067 | injected failure in flaky |
 ```
+
+Rows 6 and 7: one failed request = **two** ERROR lines with the **same TraceId**.
+
+`03`:
+
+```
+   +-ServiceName---+-errors-+
+1. | shop-frontend |     24 |
+   +---------------+--------+
+```
+
+`05`:
+
+```
+   +-ServiceName---+-SpanName------+-spans-+-p50_ms-+-p95_ms-+-p99_ms-+
+1. | shop-frontend | GET /slow     |     5 |  602.9 |  606.8 |  607.5 |
+2. | shop-frontend | GET /checkout |    51 |   53.1 |   91.8 |  100.1 |
+3. | shop-frontend | GET           |    51 |   45.8 |   73.7 |   78.9 |   ← the CLIENT span: frontend calling backend
+4. | shop-backend  | GET /price    |    51 |   26.3 |   40.5 |   56.8 |
+5. | shop-frontend | GET /flaky    |    20 |    3.8 |   17.9 |   33.7 |
+6. | shop-frontend | GET /healthz  |    31 |    3.6 |   16.2 |   22.8 |
+7. | shop-backend  | GET /healthz  |    27 |    2.6 |   10.7 |   12.3 |
+   +---------------+---------------+-------+--------+--------+--------+
+```
+
+`06` (first rows):
+
+```
+    +-TraceId--------------------------+-ServiceName---+-SpanName------+----ms-+-StatusCode-+
+ 1. | b110d21890857f506466b65b61fba682 | shop-frontend | GET /slow     | 607.6 | Unset      |
+ ...
+ 6. | c4646e288862b21a3902b9b03e3e7a3a | shop-frontend | GET /checkout | 104.5 | Unset      |
+```
+
+`08`:
+
+```
+   +-StatusCode-+
+1. | Unset      |
+2. | Error      |
+   +------------+
+   +-ServiceName---+-SpanName---+-failed-+
+1. | shop-frontend | GET /flaky |     12 |
+   +---------------+------------+--------+
+```
+
+Read together: 12 of 20 `/flaky` calls failed (rate 0.5), and each wrote 2 ERROR lines: 24 in `03`.
+Successful spans have status **`Unset`** (not `Ok`): OpenTelemetry only sets a status on errors.
 
 | SQL piece | Meaning |
 |---|---|
 | `quantile(0.95)(Duration)` | the 95th percentile: 95% of spans were faster. ClickHouse's `quantile` is approximate (sampled), fine for monitoring |
 | `/ 1e6` | `Duration` is in **nanoseconds**: ÷ 1,000,000 = ms |
 | `ParentSpanId = ''` | a **root** span: the whole request as the first service saw it |
-| `StatusCode IN ('Error', 'STATUS_CODE_ERROR')` | the spelling changed between exporter versions; `08` lists yours first |
+| `StatusCode IN ('Error', 'STATUS_CODE_ERROR')` | the spelling changed between exporter versions; this one writes `Error` |
 | `SeverityText IN ('ERROR', 'Error', 'error')` | same idea for log levels |
-| `WHERE Timestamp > now() - INTERVAL 15 MINUTE` | always filter on time first: the tables are sorted by it |
+| `WHERE Timestamp > now() - INTERVAL 15 MINUTE` | always filter on time first: the tables are sorted by it. **Queries `03` and `08` only look 15 minutes back**: run them soon after the traffic |
 
 Why percentiles, not the average: an average of 20 ms hides that 1 request in 20 takes 600 ms. p95 and
 p99 describe the users who wait the most.
@@ -643,30 +881,94 @@ p99 describe the users who wait the most.
 
 The flow you'll use in every incident: **an error log → its TraceId → the whole trace → its logs**.
 
-```powershell
-# 1. the newest ERROR log line that has a trace id
+**1. The newest ERROR log line that has a trace id:**
+
+```bat
 ch "SELECT Timestamp, ServiceName, TraceId, LogAttributes['path'] AS path FROM otel.otel_logs WHERE SeverityText = 'ERROR' AND TraceId != '' ORDER BY Timestamp DESC LIMIT 1"
-# 2. keep the id in a variable (TabSeparated: just the value, no table)
-$TID = ch "SELECT TraceId FROM otel.otel_logs WHERE SeverityText = 'ERROR' AND TraceId != '' ORDER BY Timestamp DESC LIMIT 1" -Format TabSeparated
-$TID                                   # 32 hex characters
-# 3. its span tree, and all its log lines
-Get-Content $Q\07-one-trace-tree.sql | ch -Param @{ trace_id = $TID }
-Get-Content $Q\04-logs-for-one-trace.sql | ch -Param @{ trace_id = $TID }
+```
+
+```
+   +---------------------Timestamp-+-ServiceName---+-TraceId--------------------------+-path---+
+1. | 2026-12-18 03:43:56.931504896 | shop-frontend | e2b8cf1bfef6e52cade5cf5ea2245067 | /flaky |
+   +-------------------------------+---------------+----------------------------------+--------+
+```
+
+**2. Keep the id in a variable** (TabSeparated: just the value, no table):
+
+```bat
+for /f %t in ('ch --format TabSeparated "SELECT TraceId FROM otel.otel_logs WHERE SeverityText = 'ERROR' AND TraceId != '' ORDER BY Timestamp DESC LIMIT 1"') do @set TID=%t
+echo %TID%
+```
+
+```
+e2b8cf1bfef6e52cade5cf5ea2245067
+```
+
+**3. Its span tree, and all its log lines:**
+
+```bat
+ch --param trace_id %TID% < %Q%\07-one-trace-tree.sql
+ch --param trace_id %TID% < %Q%\04-logs-for-one-trace.sql
+```
+
+```
+   +---------------------Timestamp-+-ServiceName---+-SpanName---+-SpanKind-+-SpanId-----------+-ParentSpanId-+---ms-+-StatusCode-+
+1. | 2026-12-18 03:43:56.920420443 | shop-frontend | GET /flaky | Server   | 39abdd29d2b3d6cc |              | 12.7 | Error      |
+   +-------------------------------+---------------+------------+----------+------------------+--------------+------+------------+
+   +---------------------Timestamp-+-ServiceName---+-SeverityText-+-Body----------------------+
+1. | 2026-12-18 03:43:56.928824064 | shop-frontend | ERROR        | injected failure in flaky |
+2. | 2026-12-18 03:43:56.931504896 | shop-frontend | ERROR        | request                   |
+   +-------------------------------+---------------+--------------+---------------------------+
 ```
 
 | Piece | Meaning |
 |---|---|
-| `$TID = ch "..." -Format TabSeparated` | capture the output in a variable (Bash: `TID=$(...)`); TabSeparated prints only the value |
-| `-Param @{ trace_id = $TID }` | fills `{trace_id:String}` in the file: a **query parameter**, safe from SQL injection (Bash: `--param_trace_id=...`) |
+| `for /f %t in ('ch ...') do @set TID=%t` | run `ch` and put its one output word into `TID` (Bash: `TID=$(...)`). The command sits in **single** quotes; the SQL inside in double quotes, its strings in single quotes: cmd only strips the outer pair |
+| `--param trace_id %TID%` | fills `{trace_id:String}` in the file: a **query parameter**, safe from SQL injection (Bash: `--param_trace_id=...`) |
 
-Expected for a `/checkout` trace (not run): three spans, `shop-frontend GET /checkout` (SERVER, root),
-`shop-frontend GET` (CLIENT, its child) and `shop-backend GET /price` (SERVER, the client span's
-child): the trace **crossed a service boundary**, because `RequestsInstrumentor` put the trace id in
-a `traceparent` header and the backend's Flask instrumentation picked it up.
+A `/flaky` trace has one span: the frontend answered by itself. For a **two-service** trace, take
+a `/checkout`:
 
-If `LogAttributes['path']` is empty in your data, `DESCRIBE otel.otel_logs` and a
-`ch 'SELECT * FROM otel.otel_logs ORDER BY Timestamp DESC LIMIT 1' -Format Vertical` show where the
-fields went (Exercise 4).
+```bat
+for /f %t in ('ch --format TabSeparated "SELECT TraceId FROM otel.otel_traces WHERE SpanName = 'GET /checkout' ORDER BY Timestamp DESC LIMIT 1"') do @set CID=%t
+ch --param trace_id %CID% < %Q%\07-one-trace-tree.sql
+```
+
+```
+   +---------------------Timestamp-+-ServiceName---+-SpanName------+-SpanKind-+-SpanId-----------+-ParentSpanId-----+---ms-+-StatusCode-+
+1. | 2026-12-18 03:43:50.720442944 | shop-frontend | GET /checkout | Server   | 132c7c8886f632f4 |                  | 86.3 | Unset      |
+2. | 2026-12-18 03:43:50.730769998 | shop-frontend | GET           | Client   | f2185073558f01bd | 132c7c8886f632f4 | 72.7 | Unset      |
+3. | 2026-12-18 03:43:50.761016857 | shop-backend  | GET /price    | Server   | ec805f0e57d250a4 | f2185073558f01bd | 37.2 | Unset      |
+   +-------------------------------+---------------+---------------+----------+------------------+------------------+------+------------+
+```
+
+Follow the `ParentSpanId` column: row 3's parent is row 2, row 2's parent is row 1. The trace
+**crossed a service boundary**, because `RequestsInstrumentor` put the trace id in a `traceparent`
+header and the backend's Flask instrumentation picked it up. Of the 86 ms, 37 ms were spent in the
+backend.
+
+Where did the JSON fields go? One full log row, one column per line:
+
+```bat
+ch --format Vertical "SELECT * FROM otel.otel_logs WHERE ServiceName = 'shop-frontend' ORDER BY Timestamp DESC LIMIT 1"
+```
+
+```
+Row 1:
+──────
+Timestamp:          2026-12-18 03:44:01.364789504
+TraceId:            9d4a04188afbe8568afcd46e77a31305
+SeverityText:       INFO
+ServiceName:        shop-frontend
+Body:               request
+ResourceAttributes: {'deployment.environment':'local','k8s.cluster.name':'ai-ops-training','service.name':'shop-frontend','telemetry.sdk.language':'python',...}
+LogAttributes:      {'code.filepath':'/app/app.py','code.function':'_log_request','code.lineno':'93','duration_ms':'601.7','path':'/slow','status':'200'}
+...
+```
+
+`path`, `status` and `duration_ms` are in **`LogAttributes`** (as strings), the `OTEL_RESOURCE_ATTRIBUTES`
+from the manifest are in **`ResourceAttributes`** (Exercise 4). The `──────` line under `Row 1:` is
+ClickHouse's own; it may show as other characters in your console.
 
 ## Step 10. Break it
 
@@ -674,19 +976,60 @@ The skill: from the **collector's log**, know which hop broke. Try one break, th
 
 **Scale ClickHouse to zero** (the store is gone; the Service still exists):
 
-```powershell
+```bat
 kubectl -n observability scale statefulset/clickhouse --replicas=0
-1..10 | ForEach-Object { curl.exe -s -o NUL http://shop.localhost:8080/checkout }
-kubectl -n observability logs deploy/otel-gateway --tail=20 | Select-String 'error|Exporting failed'
-#  expected (not run): ... "Exporting failed. Will retry the request after interval." ... "clickhouse" ...
-#                      ... dial tcp 10.96.x.y:9000: connect: connection refused
-kubectl -n observability scale statefulset/clickhouse --replicas=1
+kubectl -n observability wait --for=delete pod/clickhouse-0 --timeout=120s
+for /l %i in (1,1,10) do @curl.exe -s -o NUL -w "%{http_code} " http://shop.localhost:8080/checkout
 ```
 
-The app doesn't notice (it sends to the gateway, which is up), the debug exporter keeps printing,
-and the clickhouse exporter retries with back-off for up to `max_elapsed_time: 300s`, buffering in
-`sending_queue`. Bring ClickHouse back within 5 minutes and nothing is lost; later than that, those
-batches are dropped (the log says so). Two more breaks (wrong password, deleted Service) are
+```
+statefulset.apps/clickhouse scaled
+pod/clickhouse-0 condition met
+200 200 200 200 200 200 200 200 200 200
+```
+
+The app doesn't notice: it sends to the gateway, which is up. Wait 30 s, then read the gateway's
+log:
+
+```bat
+kubectl -n observability logs deploy/otel-gateway --tail=30 | findstr /i /c:"Exporting failed" /c:"connection refused" /c:"no such host"
+```
+
+Output (real; each line is long, the important parts shown):
+
+```
+2026-12-18T03:45:30.962Z  info  internal/retry_sender.go:136  Exporting failed. Will retry the request after interval.  {..., "otelcol.component.id": "clickhouse", ..., "error": "dial tcp 10.96.191.56:9000: connect: connection refused", "interval": "20.552787526s"}
+```
+
+- **Which hop:** `"otelcol.component.id": "clickhouse"`: the exporter, the last hop.
+- **Why:** `connection refused` on port 9000: the Service's IP answered, but no pod behind it.
+  (`no such host` would mean the Service itself is gone; `Authentication failed`, a wrong password:
+  Exercise 6.)
+- **What it does about it:** `retry_on_failure`, with growing pauses (`interval` was already 20 s),
+  for up to `max_elapsed_time: 300s`, buffering in `sending_queue`.
+
+`findstr /c:"A" /c:"B"` = lines with phrase A **or** phrase B; `/i` = ignore case.
+
+Bring ClickHouse back **within 5 minutes**, and check nothing was lost. Before the break there were
+51 `GET /checkout` spans, and the 10 requests above add 10:
+
+```bat
+kubectl -n observability scale statefulset/clickhouse --replicas=1
+kubectl -n observability rollout status statefulset/clickhouse --timeout=300s
+ping -n 46 127.0.0.1 > nul
+ch "SELECT count() AS checkout_spans FROM otel.otel_traces WHERE SpanName = 'GET /checkout'"
+```
+
+```
+partitioned roll out complete: 1 new pods have been updated...
+   +-checkout_spans-+
+1. |             61 |
+   +----------------+
+```
+
+**61: nothing was lost.** The batches waited in the gateway's queue and were written when ClickHouse
+came back (the `ping` line just waits ~45 s for the next retry). Down longer than 5 minutes, those
+batches are dropped, and the log says so. Two more breaks (wrong password, deleted Service) are
 Exercise 6.
 
 ---
@@ -695,23 +1038,28 @@ Exercise 6.
 
 Days 18–21 build on all of this: **keep it running**. If you must free memory for a while:
 
-```powershell
+```bat
 kubectl -n apps scale deploy/shop-frontend deploy/shop-backend --replicas=0
 kubectl -n observability scale deploy/otel-gateway --replicas=0
-kubectl -n observability scale statefulset/clickhouse --replicas=0      # data stays on the PVC
+kubectl -n observability scale statefulset/clickhouse --replicas=0
 ```
+
+ClickHouse's data stays on its PVC. Bring everything back with `--replicas=1`.
 
 Remove everything (only when you're done with Days 17–21):
 
-```powershell
-kubectl delete -f day-17-observability\observability\shop.yaml --ignore-not-found   # careful: also deletes namespace apps!
+```bat
+kubectl -n apps delete deploy,svc shop-frontend shop-backend & kubectl -n apps delete ingress shop
 helm uninstall otel-gateway -n observability
-kubectl delete ns observability          # ClickHouse, its PVC (= all telemetry) and the Secret
+kubectl delete ns observability
 ```
 
-> `shop.yaml` contains `kind: Namespace` `apps`, so `kubectl delete -f shop.yaml` **deletes the whole
-> `apps` namespace**, including the Day 7 hello apps. To remove only the shop:
-> `kubectl -n apps delete deploy,svc shop-frontend shop-backend; kubectl -n apps delete ingress shop`.
+- line 1: only the shop (in cmd, `&` runs the second command after the first);
+- `kubectl delete ns observability` removes ClickHouse, its PVC (= all telemetry) and the Secret.
+
+> **Don't** use the lesson's `kubectl delete -f shop.yaml`: the file contains `kind: Namespace`
+> `apps`, so that **deletes the whole `apps` namespace**, including the Day 7 hello apps and Day 16's
+> objects. Line 1 above removes only the shop. (Tested: the hello apps stayed.)
 
 ---
 
@@ -719,46 +1067,65 @@ kubectl delete ns observability          # ClickHouse, its PVC (= all telemetry)
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `clickhouse-0` `CreateContainerConfigError` | the Secret `clickhouse-credentials` doesn't exist | create it (Step 1), then `kubectl -n observability delete pod clickhouse-0` |
-| `ch`: `running scripts is disabled` | execution policy | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` |
-| `ch`: `The term 'ch' is not recognized` | not loaded in this window, or loaded without the leading `. ` | `. C:\...\day17\ch.ps1` |
+| `'ch' is not recognized as an internal or external command` | `day17\cmd` isn't on `PATH` in this window | `set PATH=%PATH%;C:\Workspace\aiops-training\heyjobs-labs\day17\cmd` |
+| `rollout status ... error: timed out waiting for the condition`, pod `ContainerCreating` | the image is still downloading (7 min each here) | `kubectl -n observability describe pod POD` → Events `Pulling image`; wait, run `rollout status` again |
+| `RESTARTS 1` on `clickhouse-0` or `otel-gateway` right after the first start | the liveness probe killed it during a slow first start | nothing: it recovered. If it keeps restarting: `kubectl -n observability get events` |
+| `clickhouse-0` `CreateContainerConfigError` | the Secret `clickhouse-credentials` doesn't exist | `new-ch-secret` (Step 1), then `kubectl -n observability delete pod clickhouse-0` |
+| `new-ch-secret`: `error: failed to create secret secrets "clickhouse-credentials" already exists` | it ran before | nothing to do: keep the existing one (ClickHouse was started with it) |
 | `ch`: `Authentication failed` | password in the Secret ≠ the one ClickHouse started with (Secret recreated after first start: the user is created only on the **first** start, with an empty data volume) | put the original password back, or delete the StatefulSet **and** PVC `data-clickhouse-0` and start fresh |
-| `ch` prints `?` instead of a character | PowerShell 5.1 sends stdin as ASCII | keep SQL ASCII (all course files are) |
-| `Syntax error ... near '"'` in SQL you typed | you used `"` for a string in SQL | ClickHouse strings use **single** quotes: `ch "... = 'shop-frontend'"` |
+| `ch`: `Syntax error ... near '"'` | you used `"` for a string in SQL | ClickHouse strings use **single** quotes: `ch "... = 'shop-frontend'"` |
+| `ch "... LIKE '%flaky%'"` at the prompt finds nothing or looks odd | cmd tries `%flaky%` as a variable | put such SQL in a `.sql` file and use `ch < file.sql` |
+| `kubectl wait ... job/telemetrygen` times out; Job `Failed`; logs `Error: unknown flag: --service` | the course's Job file | use [`telemetrygen-job.yaml`](telemetrygen-job.yaml) (Step 4) |
+| shop pods `Error` / `CrashLoopBackOff`, log `No module named 'pkg_resources'` | the course's Dockerfile with today's setuptools | build with [`shop.Dockerfile`](shop.Dockerfile), `kind load`, `rollout restart` (Step 6) |
+| `curl.exe http://shop.localhost:8080/...` → `no available server` | Traefik has the route but no ready pod behind it | `kubectl -n apps get pods`; fix the pods first |
+| `curl.exe http://shop.localhost:8080` → 404 | the Ingress isn't there or the host is wrong | `kubectl -n apps get ingress shop` |
 | gateway `CrashLoopBackOff`, log mentions the clickhouse exporter at start | ClickHouse not reachable / wrong password **at start-up** (the exporter creates the schema when it starts) | fix ClickHouse first, then `kubectl -n observability rollout restart deploy/otel-gateway` |
 | gateway log: `connection refused` to `:9000` | ClickHouse down | `kubectl -n observability get pods` |
 | gateway log: `no such host` | the `clickhouse` Service is missing or the name is wrong | `kubectl -n observability get svc` |
 | no shop data, telemetrygen data fine | the app has no / a wrong `OTEL_EXPORTER_OTLP_ENDPOINT`, or the image wasn't reloaded | `kubectl -n apps get deploy shop-frontend -o yaml`; check the env |
 | shop pods `ErrImageNeverPull` / `ImagePullBackOff` | image not in kind | `kind load docker-image shop-observability:1.0 --name ai-ops-training` |
-| `curl.exe http://shop.localhost:8080` → 404 | the Ingress isn't there or the host is wrong | `kubectl -n apps get ingress shop` |
-| `$TID` is empty | no ERROR log with a trace id yet | make `/flaky?rate=0.5` traffic, wait 10 s |
+| `docker build` fails with `NotFound: forwarding Ping: no such job ...` | a hiccup in Docker Desktop's build service (happened to me once) | run the same `docker build` again |
+| `echo %TID%` prints `ECHO is on.` or `%TID%` | the `for /f` found no ERROR log with a trace id | make `/flaky?rate=0.5` traffic, wait 15 s, run the `for /f` line again |
+| `03`/`08` show nothing | they only look at the last 15 minutes | make traffic again (Step 7) |
 | `StatusCode` filter finds nothing | different spelling in your exporter version | run `08-failed-spans.sql`'s first query |
-| PowerShell: `A parameter cannot be found that matches parameter name 's'` | `curl` instead of `curl.exe` | `curl.exe` |
 
 ---
 
 # Part F: Cheat sheet
 
-```powershell
-# Secret, ClickHouse, gateway
-kubectl -n observability create secret generic clickhouse-credentials --from-literal=password=$CH_PW
+```bat
+rem once per window
+cd /d C:\Workspace\aiops-training
+set PATH=%PATH%;C:\Workspace\aiops-training\heyjobs-labs\day17\cmd
+set Q=day-17-observability\observability\queries
+
+rem Secret, ClickHouse, gateway
+kubectl create namespace observability --dry-run=client -o yaml | kubectl apply -f -
+new-ch-secret
 kubectl apply -f day-17-observability\observability\clickhouse.yaml
 helm upgrade --install otel-gateway open-telemetry/opentelemetry-collector --version 0.178.2 -n observability -f day-17-observability\observability\otel-gateway-values.yaml
-kubectl apply -f day-17-observability\observability\telemetrygen-job.yaml
-# Shop
-docker build -t shop-observability:1.0 day-17-observability\observability\shop
+kubectl apply -f heyjobs-labs\day17\telemetrygen-job.yaml
+
+rem Shop
+docker build -f heyjobs-labs\day17\shop.Dockerfile -t shop-observability:1.0 day-17-observability\observability\shop
 kind load docker-image shop-observability:1.0 --name ai-ops-training
 kubectl apply -f day-17-observability\observability\shop.yaml
-kubectl -n apps set env deploy/shop-backend INJECT_ERROR_RATE=0.3      # faults on (0 = off)
-# SQL
-. .\heyjobs-labs\day17\ch.ps1
-ch 'SHOW TABLES FROM otel'
-Get-Content day-17-observability\observability\queries\05-span-latency-by-service.sql | ch
-Get-Content day-17-observability\observability\queries\07-one-trace-tree.sql | ch -Param @{ trace_id = $TID }
-ch 'SELECT * FROM otel.otel_logs ORDER BY Timestamp DESC LIMIT 1' -Format Vertical
-# Pipeline health
+kubectl -n apps set env deploy/shop-backend INJECT_ERROR_RATE=0.3
+for /l %i in (1,1,50) do @curl.exe -s -o NUL http://shop.localhost:8080/checkout
+
+rem SQL
+ch "SHOW TABLES FROM otel"
+ch < %Q%\05-span-latency-by-service.sql
+for /f %t in ('ch --format TabSeparated "SELECT TraceId FROM otel.otel_logs WHERE SeverityText = 'ERROR' AND TraceId != '' ORDER BY Timestamp DESC LIMIT 1"') do @set TID=%t
+ch --param trace_id %TID% < %Q%\07-one-trace-tree.sql
+ch --format Vertical "SELECT * FROM otel.otel_logs ORDER BY Timestamp DESC LIMIT 1"
+
+rem Pipeline health
 kubectl -n observability logs deploy/otel-gateway --tail=30
 kubectl -n observability get pods
-# Password, if you ever need it
-[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((kubectl -n observability get secret clickhouse-credentials -o jsonpath='{.data.password}')))
+
+rem Password, if you ever need it
+kubectl -n observability get secret clickhouse-credentials -o go-template="{{.data.password | base64decode}}"
 ```
+
+(`rem` starts a comment line in cmd. `INJECT_ERROR_RATE=0.3` turns faults on; `0` turns them off.)
