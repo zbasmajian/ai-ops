@@ -1,0 +1,98 @@
+# heyjobs-labs copy of day-19-observability-dashboards/dashboards/grafana-values.yaml.
+# Changes: persistence.inMemory, a 768Mi memory limit, a longer livenessProbe (see the comments). Install with -f heyjobs-labs\day19\grafana-values.yaml
+# Grafana on kind with EVERYTHING provisioned as code: the plugin, the datasource, the dashboards.
+# Chart: grafana-community/grafana. The older grafana/grafana chart is marked deprecated (its README says it is
+# moving to https://github.com/grafana-community/helm-charts), so we use the new repository:
+#   helm repo add grafana-community https://grafana-community.github.io/helm-charts
+#   helm show values grafana-community/grafana --version 14.3.1 | less
+# Secrets are NOT in this file. Create them on the command line first (see the lesson):
+#   grafana-admin       keys admin-user, admin-password
+#   grafana-clickhouse  key  CLICKHOUSE_PASSWORD   (the password of the ClickHouse user "otel")
+fullnameOverride: grafana
+replicas: 1
+
+admin:
+  existingSecret: grafana-admin
+  userKey: admin-user
+  passwordKey: admin-password
+
+# Exposes CLICKHOUSE_PASSWORD to Grafana's environment; the datasource file below refers to it as $CLICKHOUSE_PASSWORD.
+envFromSecret: grafana-clickhouse
+
+# Downloaded from grafana.com when the pod starts (needs internet). The chart's values file documents the
+# pinned form: name@version@download-url. Check the plugin page for the release that matches your Grafana.
+plugins:
+  - grafana-clickhouse-datasource
+
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      - name: ClickHouse
+        uid: clickhouse
+        type: grafana-clickhouse-datasource
+        isDefault: true
+        editable: false
+        jsonData:
+          host: clickhouse.observability
+          port: 9000
+          protocol: native
+          secure: false
+          username: otel
+          defaultDatabase: otel
+        secureJsonData:
+          password: $CLICKHOUSE_PASSWORD
+
+# Dashboards come from ConfigMaps labelled grafana_dashboard=1 (see kustomization.yaml). The sidecar watches
+# them; folderAnnotation + foldersFromFilesStructure puts each one in the folder named by its annotation.
+sidecar:
+  dashboards:
+    enabled: true
+    label: grafana_dashboard
+    labelValue: "1"
+    folderAnnotation: grafana_folder
+    searchNamespace: grafana
+    provider:
+      foldersFromFilesStructure: true
+      allowUiUpdates: false
+      disableDelete: false
+
+# No persistence on purpose: delete the pod and everything comes back from this repository.
+persistence:
+  enabled: false
+  # heyjobs-labs fix (Day 19): keep Grafana's SQLite database and plugin folder in MEMORY (an emptyDir
+  # with medium Memory) instead of on the kind node's disk. On my laptop one synced disk write took
+  # ~0.5 s, so Grafana's ~700 first-start migrations needed far longer than the liveness probe allows
+  # (~160 s) and the pod restarted forever, starting the migrations again each time. Still no disk:
+  # deleting the pod loses everything, as the course intends. Counts against the pod's memory limit.
+  inMemory:
+    enabled: true
+    sizeLimit: 200Mi
+
+resources:
+  requests: {cpu: 50m, memory: 192Mi}
+  limits: {memory: 768Mi}   # heyjobs-labs: 512Mi in the course. With the in-memory volume the container used 452Mi.
+
+# heyjobs-labs fix (Day 19): the chart's liveness probe is the same except failureThreshold 10, which gives
+# Grafana 60 + 10 x 10 s = 160 s to start. On my laptop a start took 152 s (loading the bundled plugins),
+# too close. 30 gives it 6 minutes before the kubelet restarts it.
+livenessProbe:
+  httpGet: {path: /api/health, port: grafana}
+  initialDelaySeconds: 60
+  periodSeconds: 10
+  timeoutSeconds: 30
+  failureThreshold: 30
+
+ingress:
+  enabled: true
+  ingressClassName: traefik
+  hosts:
+    - grafana.localhost
+  path: /
+
+grafana.ini:
+  analytics:
+    reporting_enabled: false
+    check_for_updates: false
+  users:
+    default_theme: light
