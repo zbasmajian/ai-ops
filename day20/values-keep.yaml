@@ -1,0 +1,125 @@
+# heyjobs-labs copy of day-20-alerting-with-keep/alerting/keep/values-keep.yaml.
+# Changes: backend.args (2 workers), backend.healthCheck (a longer liveness budget) and
+# database.config (fewer synced writes).
+# See the comments there.
+# Install with -f heyjobs-labs\day20\values-keep.yaml
+# Keep (open-source alert management) on kind, behind Traefik at http://keep.localhost:8080.
+# Chart: keephq/keep (helm repo add keephq https://keephq.github.io/helm-charts). Compare with:
+#   helm show values keephq/keep --version 0.1.97 | less
+# Secrets are NOT in this file. Create them first (see the lesson):
+#   keep-auth       AUTH_TYPE, KEEP_JWT_SECRET, KEEP_DEFAULT_USERNAME, KEEP_DEFAULT_PASSWORD, KEEP_DEFAULT_API_KEYS
+#   keep-providers  KEEP_PROVIDERS (JSON that includes the ClickHouse password)
+#   keep-ui         AUTH_TYPE, NEXTAUTH_SECRET
+# Workflows are provisioned from the ConfigMap keep-workflow-files (kubectl apply -k keep/).
+#
+# Why frontend.env and a KEEP_API_URL are set by hand: the chart builds NEXTAUTH_URL and KEEP_API_URL
+# from the ingress host name ("http://keep.localhost") and does not know that kind publishes Traefik
+# on host port 8080. Without the port, the login redirect goes to port 80 and fails.
+global:
+  ingress:
+    enabled: true
+    className: traefik
+    hosts:
+      - host: keep.localhost
+
+backend:
+  envFromSecrets:
+    - name: keep-auth
+    - name: keep-providers
+  extraVolumes:
+    - name: workflow-files
+      configMap:
+        name: keep-workflow-files
+  extraVolumeMounts:
+    - name: workflow-files
+      mountPath: /workflows
+      readOnly: true
+  env:
+    - {name: KEEP_API_URL, value: "http://keep.localhost:8080/v2"}
+    - {name: KEEP_WORKFLOWS_DIRECTORY, value: /workflows}
+    - {name: DATABASE_CONNECTION_STRING, value: "mysql+pymysql://root@keep-database:3306/keep"}
+    - {name: DATABASE_NAME, value: keep-database}
+    - {name: SECRET_MANAGER_TYPE, value: k8s}
+    - {name: PORT, value: "8080"}
+    - {name: PUSHER_APP_ID, value: "1"}
+    - {name: PUSHER_APP_KEY, value: keepappkey}
+    - {name: PUSHER_APP_SECRET, value: keepappsecret}
+    - {name: PUSHER_HOST, value: keep-websocket}
+    - {name: PUSHER_PORT, value: "6001"}
+    - {name: PROMETHEUS_MULTIPROC_DIR, value: "/tmp/prometheus"}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 768Mi}
+  # heyjobs-labs fix (Day 20): the chart's liveness probe gives the backend 60 + 5 x 10 s = 110 s to start.
+  # On my laptop the first start took far longer (building the providers cache: 45 s to 5 min; then ~100
+  # database migrations into MySQL, on a disk where one synced write took ~0.5 s), so the kubelet killed
+  # it (exit 137) every time and it never became Ready; even 16 minutes was too short while k6 was running.
+  # 360 failures = 60 + 360 x 10 s = about 1 hour. The migrations run only on the first start.
+  # heyjobs-labs fix (Day 20): 2 gunicorn workers instead of the image's 4. With 4, the backend used
+  # 693 Mi a minute after it became Ready and was OOMKilled at the 768 Mi limit. These are the image's
+  # own command (its entrypoint.sh runs it with exec "$@", so "gunicorn" must be first) with only --workers changed.
+  args: ["gunicorn", "keep.api.api:get_app", "--bind", "0.0.0.0:8080", "--workers", "2", "-k", "uvicorn.workers.UvicornWorker",
+         "-c", "/venv/lib/python3.13/site-packages/keep/api/config.py", "--preload"]
+  healthCheck:
+    enabled: true
+    probes:
+      readinessProbe:
+        httpGet: {path: /healthcheck, port: 8080}
+        initialDelaySeconds: 10
+        periodSeconds: 5
+        failureThreshold: 3
+        successThreshold: 1
+      livenessProbe:
+        httpGet: {path: /healthcheck, port: 8080}
+        initialDelaySeconds: 60
+        periodSeconds: 10
+        failureThreshold: 360
+        successThreshold: 1
+
+frontend:
+  envFromSecrets:
+    - name: keep-ui
+  env:
+    - {name: NEXTAUTH_URL, value: "http://keep.localhost:8080"}
+    - {name: VERCEL, value: "1"}
+    - {name: ENV, value: development}
+    - {name: NODE_ENV, value: development}
+    - {name: HOSTNAME, value: "0.0.0.0"}
+    - {name: PUSHER_APP_KEY, value: keepappkey}
+    - {name: FRIGADE_DISABLED, value: "true"}
+  resources:
+    requests: {cpu: 50m, memory: 192Mi}
+    limits: {memory: 512Mi}
+
+websocket:
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+# The chart's default database is MySQL "latest" (a floating tag). Pin it; this is also an example of
+# why the Container patching day says never to rely on :latest.
+database:
+  # heyjobs-labs fix (Day 20): fewer synced disk writes for MySQL. On my laptop one synced write on the kind
+  # node's disk took ~0.5 s, so Keep's ~100 first-start migrations (each DDL syncs several times) took so
+  # long that the backend was killed in the middle of one; MySQL can't roll back DDL, so the half-created
+  # table then broke every later start ("Table 'alertaudit' already exists"). These settings trade up to
+  # ~1 s of data on a crash of the VM for speed: fine for a laptop lab, not for production.
+  # The chart starts MySQL with ONLY this file (--defaults-file), so the first six lines repeat what the
+  # mysql image's own /etc/my.cnf would have set.
+  config:
+    datadir: /var/lib/mysql
+    socket: /var/run/mysqld/mysqld.sock
+    pid-file: /var/run/mysqld/mysqld.pid
+    secure-file-priv: /var/lib/mysql-files
+    host-cache-size: 0
+    skip-name-resolve: "ON"
+    innodb_flush_log_at_trx_commit: 2   # write the log at each commit, sync it once a second
+    sync_binlog: 0                      # let the OS decide when to sync the binary log
+    innodb_doublewrite: "OFF"           # no second copy of each page write
+  mysql:
+    image:
+      repository: mysql
+      tag: "8.4"
+  resources:
+    requests: {cpu: 100m, memory: 384Mi}
+    limits: {memory: 1Gi}
